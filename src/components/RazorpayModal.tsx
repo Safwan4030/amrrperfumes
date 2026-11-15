@@ -206,21 +206,18 @@ export const RazorpayModal: React.FC<RazorpayModalProps> = ({
 
   const finalizeOrderWithDelhivery = async (baseOrder: Order, isTestMode = false) => {
     try {
-      // Manifest Delhivery shipment using pickup location "amrparfumes"
       const deliveryResult = await createDelhiveryShipment(baseOrder, isTestMode);
 
       if (deliveryResult.success && deliveryResult.awbNumber) {
         baseOrder.awbNumber = deliveryResult.awbNumber;
         baseOrder.delhiveryStatus = 'Manifested';
-        baseOrder.delhiveryPickupLocation = deliveryResult.pickupLocation || 'amrparfumes';
+        baseOrder.delhiveryPickupLocation = deliveryResult.pickupLocation;
         baseOrder.delhiveryShipmentCreatedAt = new Date().toISOString();
         baseOrder.delhiveryTrackingUrl = `https://www.delhivery.com/track/package/${deliveryResult.awbNumber}`;
         baseOrder.status = 'Shipped';
       } else {
-        // Requirement 9: Do NOT mark as shipped if Delhivery shipment creation fails
         baseOrder.status = 'Confirmed';
         baseOrder.delhiveryError = deliveryResult.error || 'Delhivery shipment creation pending dispatch.';
-        console.warn('Delhivery shipment creation note:', deliveryResult.error);
       }
     } catch (dErr: any) {
       baseOrder.status = 'Confirmed';
@@ -316,8 +313,7 @@ export const RazorpayModal: React.FC<RazorpayModalProps> = ({
               paymentId: response.razorpay_payment_id || `pay_${Math.random().toString(36).substring(2, 10)}`,
               shippingDetails: shipping,
               status: 'Processing',
-              estimatedDelivery: estimateDeliveryDate(),
-              delhiveryPickupLocation: 'amrparfumes'
+              estimatedDelivery: estimateDeliveryDate()
             };
 
             await finalizeOrderWithDelhivery(newOrder, false);
@@ -704,12 +700,6 @@ export const RazorpayModal: React.FC<RazorpayModalProps> = ({
                   <h4 className="text-base font-bold text-black">
                     2. Order & Shipping Summary
                   </h4>
-                  <button
-                    onClick={() => setStep(1)}
-                    className="text-xs text-black underline font-semibold cursor-pointer"
-                  >
-                    Change Shipping Info
-                  </button>
                 </div>
 
                 {/* Address Box */}

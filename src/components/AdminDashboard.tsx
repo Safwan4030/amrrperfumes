@@ -197,6 +197,13 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
     environment: string;
     tokenPrefix?: string | null;
   } | null>(null);
+  const [customPickupLocation, setCustomPickupLocation] = useState<string>(() => {
+    try {
+      return localStorage.getItem('amrr_delhivery_warehouse') || '';
+    } catch {
+      return '';
+    }
+  });
 
   // Pincode Tester State
   const [testPincode, setTestPincode] = useState('110001');
@@ -205,7 +212,10 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
 
   useEffect(() => {
     if (isAuthenticated) {
-      getDelhiveryStatus().then(setDelhiveryHealth).catch(() => {});
+      getDelhiveryStatus().then((status) => {
+        setDelhiveryHealth(status);
+        setCustomPickupLocation((prev) => prev || status.pickupLocation || 'amrparfumes');
+      }).catch(() => {});
       const unsubscribeMessages = subscribeToMessages((msgs) => {
         setMessages(msgs);
       });
@@ -644,13 +654,14 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
     setDispatchMessage(null);
 
     try {
-      const res = await createDelhiveryShipment(order, isTestMode);
+      const targetPickup = customPickupLocation.trim() || delhiveryHealth?.pickupLocation || undefined;
+      const res = await createDelhiveryShipment(order, isTestMode, targetPickup);
       if (res.success && res.awbNumber) {
         const updatedOrder: Order = {
           ...order,
           awbNumber: res.awbNumber,
           delhiveryStatus: 'Manifested',
-          delhiveryPickupLocation: res.pickupLocation || 'amrparfumes',
+          delhiveryPickupLocation: res.pickupLocation || targetPickup || 'amrparfumes',
           delhiveryShipmentCreatedAt: new Date().toISOString(),
           delhiveryTrackingUrl: `https://www.delhivery.com/track/package/${res.awbNumber}`,
           status: 'Shipped',
@@ -988,13 +999,28 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                 <div className="space-y-4">
                   {/* Delhivery Quick Status Banner */}
                   <div className="bg-gray-50 p-3 rounded-xl border border-gray-200 flex flex-wrap items-center justify-between text-xs gap-3">
-                    <div className="flex items-center gap-2">
+                    <div className="flex flex-wrap items-center gap-2">
                       <div className="w-2.5 h-2.5 rounded-full bg-emerald-500 animate-pulse" />
                       <span className="font-bold text-black">Delhivery Express B2C API:</span>
-                      <span className="text-gray-600">Pickup Origin: <strong>amrparfumes</strong></span>
+                      <label className="text-gray-600 flex items-center gap-1.5">
+                        <span>Pickup Warehouse:</span>
+                        <input
+                          type="text"
+                          value={customPickupLocation}
+                          onChange={(e) => {
+                            const val = e.target.value;
+                            setCustomPickupLocation(val);
+                            try {
+                              localStorage.setItem('amrr_delhivery_warehouse', val);
+                            } catch {}
+                          }}
+                          placeholder={delhiveryHealth?.pickupLocation || 'Exact Delhivery One Warehouse Name'}
+                          className="px-2 py-0.5 text-xs font-mono font-bold text-black bg-white border border-gray-300 rounded focus:outline-none focus:border-black w-44"
+                        />
+                      </label>
                     </div>
                     <div className="text-gray-500 text-[11px]">
-                      Automatic AWB generation upon checkout | Real-time scan sync enabled
+                      Must match exact case-sensitive name in Delhivery One → Settings → Warehouses
                     </div>
                   </div>
 

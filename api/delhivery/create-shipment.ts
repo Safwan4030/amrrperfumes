@@ -1,5 +1,14 @@
 import type { VercelRequest, VercelResponse } from '@vercel/node';
-import { getDelhiveryToken, getDelhiveryPickupLocation, getDelhiveryBaseUrl, getDelhiveryHeaders } from './config';
+import { getDelhiveryToken, getDelhiveryPickupLocation, getDelhiveryPickupCandidates, getDelhiveryBaseUrl } from './config';
+
+const isWarehouseMissingError = (msg: string, data: any): boolean => {
+  const combined = `${msg || ''} ${data?.rmk || ''} ${data?.error || ''} ${JSON.stringify(data?.packages?.[0]?.remarks || '')}`.toLowerCase();
+  return (
+    combined.includes('clientwarehouse') ||
+    combined.includes('matching query does not exist') ||
+    combined.includes('pickup location')
+  );
+};
 
 export default async function handler(req: VercelRequest, res: VercelResponse) {
   res.setHeader('Access-Control-Allow-Credentials', 'true');
@@ -19,7 +28,7 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
   }
 
   try {
-    const { order, isTestMode = false } = req.body || {};
+    const { order, isTestMode = false, pickupLocation: requestedPickupLocation } = req.body || {};
 
     if (!order || !order.id || !order.shippingDetails) {
       return res.status(400).json({
@@ -39,7 +48,9 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
     }
 
     const token = getDelhiveryToken();
-    const pickupLocation = getDelhiveryPickupLocation(); // "amrparfumes"
+    const preferredPickup = typeof requestedPickupLocation === 'string' && requestedPickupLocation.trim()
+      ? requestedPickupLocation.trim()
+      : getDelhiveryPickupLocation();
     const isCod = paymentMethod.toLowerCase().includes('cod');
     const totalQty = items.reduce((sum: number, item: any) => sum + (item.quantity || 1), 0);
     const productsDescription = items.map((i: any) => `${i.product?.name || 'AMRR Fragrance'} 50ml (Qty: ${i.quantity || 1})`).join(', ');
@@ -47,22 +58,22 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
     // Handle Safe Test / Dry-run Mode or Missing Token
     if (isTestMode || !token) {
       const simulatedAwb = `AMRR-DELH-${Math.floor(100000000000 + Math.random() * 900000000000)}`;
-      console.log(`[Delhivery Integration] Generated ${isTestMode ? 'Test Mode' : 'Fallback Simulation'} AWB: ${simulatedAwb} for pickup location: "${pickupLocation}"`);
+      console.log(`[Delhivery Integration] Generated ${isTestMode ? 'Test Mode' : 'Fallback Simulation'} AWB: ${simulatedAwb} for pickup location: "${preferredPickup}"`);
 
       return res.status(200).json({
         success: true,
         isSimulation: true,
         awbNumber: simulatedAwb,
         orderId: order.id,
-        pickupLocation,
+        pickupLocation: preferredPickup,
         status: 'Manifested',
         trackingUrl: `https://www.delhivery.com/track/package/${simulatedAwb}`,
-        message: !token 
-          ? `Simulated Delhivery shipment generated. Configure DELHIVERY_API_TOKEN in environment variables for live carrier dispatch.` 
+        message: !token
+          ? `Simulated Delhivery shipment generated. Configure DELHIVERY_API_TOKEN in environment variables for live carrier dispatch.`
           : `Test Mode: Simulated Delhivery shipment successfully created without live carrier dispatch.`,
         raw: {
           simulated: true,
-          pickup_location: pickupLocation,
+          pickup_location: preferredPickup,
           awb: simulatedAwb,
           created_at: new Date().toISOString()
         }
@@ -105,85 +116,119 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
       address_type: 'home'
     };
 
-    const delhiveryPayload = {
-      shipments: [shipmentData],
-      pickup_location: {
-        name: pickupLocation // "amrparfumes"
-      }
-    };
-
     const baseUrl = getDelhiveryBaseUrl();
     const endpoint = `${baseUrl}/api/cmu/create.json`;
+    const pickupCandidates = getDelhiveryPickupCandidates(preferredPickup);
+    const attemptedLocations: string[] = [];
 
-    // Delhivery expects url-encoded string: format=json&data=<json_string>
-    const formBody = new URLSearchParams();
-    formBody.append('format', 'json');
-    formBody.append('data', JSON.stringify(delhiveryPayload));
+    let lastResponseData: any = null;
+    let lastErrorMsg = 'Delhivery could not allocate a waybill for this destination or pickup location.';
+    let matchedWarehouseMissing = false;
 
-    console.log(`[Delhivery Integration] Sending shipment creation request to ${endpoint} with pickup location: "${pickupLocation}"`);
+    for (const candidatePickup of pickupCandidates) {
+      attemptedLocations.push(candidatePickup);
 
-    const delhiveryRes = await fetch(endpoint, {
-      method: 'POST',
-      headers: {
-        'Accept': 'application/json',
-        'Authorization': `Token ${token}`,
-        'Content-Type': 'application/x-www-form-urlencoded'
-      },
-      body: formBody.toString()
-    });
+      const delhiveryPayload = {
+        shipments: [shipmentData],
+        pickup_location: {
+          name: candidatePickup
+        }
+      };
 
-    const responseText = await delhiveryRes.text();
-    let responseData: any;
-    try {
-      responseData = JSON.parse(responseText);
-    } catch {
-      responseData = { rawResponse: responseText };
-    }
+      // Delhivery expects url-encoded string: format=json&data=<json_string>
+      const formBody = new URLSearchParams();
+      formBody.append('format', 'json');
+      formBody.append('data', JSON.stringify(delhiveryPayload));
 
-    if (!delhiveryRes.ok) {
-      console.error(`Delhivery Shipment Creation Error (${delhiveryRes.status}):`, responseText);
-      return res.status(200).json({
-        success: false,
-        error: responseData?.rmk || responseData?.error || `Delhivery server returned error HTTP ${delhiveryRes.status}. Check your DELHIVERY_API_TOKEN and pickup location ("${pickupLocation}").`,
-        raw: responseData
+      const delhiveryRes = await fetch(endpoint, {
+        method: 'POST',
+        headers: {
+          'Accept': 'application/json',
+          'Authorization': `Token ${token}`,
+          'Content-Type': 'application/x-www-form-urlencoded'
+        },
+        body: formBody.toString()
       });
-    }
 
-    // Check if packages array contains successful waybill
-    const packages = responseData?.packages || [];
-    const firstPkg = packages[0];
-    const waybill = firstPkg?.waybill || responseData?.upload_wbn || '';
-    const pkgStatus = firstPkg?.status || (responseData?.success ? 'Success' : 'Failed');
+      const responseText = await delhiveryRes.text();
+      let responseData: any;
+      try {
+        responseData = JSON.parse(responseText);
+      } catch {
+        responseData = { rawResponse: responseText };
+      }
+      lastResponseData = responseData;
 
-    if (!waybill || pkgStatus.toLowerCase() === 'fail' || pkgStatus.toLowerCase() === 'failed') {
+      if (!delhiveryRes.ok) {
+        const httpErrMsg = responseData?.rmk || responseData?.error || `Delhivery server returned HTTP ${delhiveryRes.status}.`;
+        lastErrorMsg = httpErrMsg;
+        if (isWarehouseMissingError(httpErrMsg, responseData)) {
+          matchedWarehouseMissing = true;
+          continue;
+        }
+        console.warn(`[Delhivery] Shipment HTTP ${delhiveryRes.status} for "${candidatePickup}":`, httpErrMsg);
+        return res.status(200).json({
+          success: false,
+          error: httpErrMsg,
+          pickupLocation: candidatePickup,
+          raw: responseData
+        });
+      }
+
+      const packages = responseData?.packages || [];
+      const firstPkg = packages[0];
+      const waybill = firstPkg?.waybill || responseData?.upload_wbn || '';
+      const pkgStatus = firstPkg?.status || (responseData?.success ? 'Success' : 'Failed');
+
+      if (waybill && pkgStatus.toLowerCase() !== 'fail' && pkgStatus.toLowerCase() !== 'failed') {
+        console.log(`[Delhivery Integration] Shipment successfully manifested with AWB: ${waybill} for Order: ${order.id} (Pickup: "${candidatePickup}")`);
+        return res.status(200).json({
+          success: true,
+          awbNumber: waybill,
+          orderId: order.id,
+          pickupLocation: candidatePickup,
+          status: 'Manifested',
+          trackingUrl: `https://www.delhivery.com/track/package/${waybill}`,
+          message: `Delhivery shipment created successfully. Waybill: ${waybill}`,
+          packagesCount: responseData?.package_count || 1,
+          raw: responseData
+        });
+      }
+
       const errorMsg = firstPkg?.remarks?.join(', ') || responseData?.rmk || responseData?.error || 'Delhivery could not allocate a waybill for this destination or pickup location.';
-      console.error('Delhivery Package Creation Failed:', errorMsg, responseData);
-      
+      lastErrorMsg = errorMsg;
+
+      if (isWarehouseMissingError(errorMsg, responseData)) {
+        matchedWarehouseMissing = true;
+        continue;
+      }
+
+      matchedWarehouseMissing = false;
+      console.warn(`[Delhivery] Package creation declined for "${candidatePickup}":`, errorMsg);
       return res.status(200).json({
         success: false,
         error: errorMsg,
+        pickupLocation: candidatePickup,
         raw: responseData
       });
     }
 
-    console.log(`[Delhivery Integration] Shipment successfully manifested with AWB: ${waybill} for Order: ${order.id}`);
+    const friendlyWarehouseMsg = `Pickup warehouse "${preferredPickup}" was not found in your Delhivery One account. Please check Settings -> Warehouses in Delhivery One for your exact case-sensitive warehouse name and update DELHIVERY_PICKUP_LOCATION (or enter it in Admin Dispatch).`;
+    console.warn(`[Delhivery] Warehouse lookup miss after trying [${attemptedLocations.join(', ')}]: ${lastErrorMsg}`);
 
     return res.status(200).json({
-      success: true,
-      awbNumber: waybill,
-      orderId: order.id,
-      pickupLocation,
-      status: 'Manifested',
-      trackingUrl: `https://www.delhivery.com/track/package/${waybill}`,
-      message: `Delhivery shipment created successfully. Waybill: ${waybill}`,
-      packagesCount: responseData?.package_count || 1,
-      raw: responseData
+      success: false,
+      warehouseMissing: matchedWarehouseMissing,
+      attemptedLocations,
+      pickupLocation: preferredPickup,
+      error: matchedWarehouseMissing ? friendlyWarehouseMsg : lastErrorMsg,
+      raw: lastResponseData
     });
   } catch (error: any) {
-    console.error('Exception in create-shipment:', error);
-    return res.status(500).json({
+    console.warn('Delhivery create-shipment warning:', error?.message || error);
+    return res.status(200).json({
       success: false,
-      error: error?.message || 'Server error while contacting Delhivery shipment creation API.'
+      error: error?.message || 'Unable to reach Delhivery shipment creation API right now.'
     });
   }
 }

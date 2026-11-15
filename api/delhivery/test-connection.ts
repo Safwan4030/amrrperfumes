@@ -32,7 +32,7 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
       tokenLength: token.length,
       tokenMasked,
       pickupLocation,
-      pickupLocationVerified: pickupLocation === 'amrparfumes',
+      pickupLocationVerified: Boolean(pickupLocation),
       environment: env,
       baseUrl
     },

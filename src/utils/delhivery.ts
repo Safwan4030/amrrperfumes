@@ -94,7 +94,8 @@ export async function calculateShippingCharges(params: {
  */
 export async function createDelhiveryShipment(
   order: Order,
-  isTestMode = false
+  isTestMode = false,
+  pickupLocation?: string
 ): Promise<DelhiveryShipmentResponse> {
   try {
     const response = await fetch('/api/delhivery/create-shipment', {
@@ -104,7 +105,8 @@ export async function createDelhiveryShipment(
       },
       body: JSON.stringify({
         order,
-        isTestMode
+        isTestMode,
+        ...(pickupLocation ? { pickupLocation } : {})
       })
     });
 
@@ -117,7 +119,7 @@ export async function createDelhiveryShipment(
       return {
         success: false,
         orderId: order.id,
-        pickupLocation: 'amrparfumes',
+        pickupLocation: data.pickupLocation || pickupLocation || 'amrparfumes',
         status: 'Processing',
         message: data.error || data.message || 'Failed to manifest Delhivery shipment.',
         error: data.error || data.message || 'Shipment creation failed on carrier API.'
@@ -126,11 +128,11 @@ export async function createDelhiveryShipment(
 
     return data;
   } catch (err: any) {
-    console.error('Shipment creation error:', err);
+    console.warn('Shipment creation warning:', err?.message || err);
     return {
       success: false,
       orderId: order.id,
-      pickupLocation: 'amrparfumes',
+      pickupLocation: pickupLocation || 'amrparfumes',
       status: 'Processing',
       message: err.message || 'Network error connecting to Delhivery shipment API.',
       error: err.message || 'Network error'
@@ -164,7 +166,7 @@ export async function trackDelhiveryShipment(
 
     return data;
   } catch (err: any) {
-    console.error('Tracking request error:', err);
+    console.warn('Tracking request warning:', err?.message || err);
     return {
       success: false,
       awbNumber: waybillOrOrderId,

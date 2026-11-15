@@ -144,6 +144,8 @@ export interface DelhiveryShipmentResponse {
   packagesCount?: number;
   raw?: any;
   error?: string;
+  warehouseMissing?: boolean;
+  attemptedLocations?: string[];
 }
 
 export interface DelhiveryScanEvent {

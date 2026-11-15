@@ -9,11 +9,28 @@ export const getDelhiveryToken = (): string => {
 
 export const getDelhiveryPickupLocation = (): string => {
   const loc = (process.env.DELHIVERY_PICKUP_LOCATION || 'amrparfumes').trim().replace(/^["'\s]+|["'\s]+$/g, '');
-  // Normalize casing so registered pickup location amrparfumes is always matched
-  if (loc.toLowerCase() === 'amrparfumes' || loc.toLowerCase() === 'amrrparfumes' || loc.toLowerCase() === 'amrrperfumes') {
-    return 'amrparfumes';
-  }
   return loc || 'amrparfumes';
+};
+
+export const getDelhiveryPickupCandidates = (preferred?: string): string[] => {
+  const cleanPreferred = (preferred || '').trim().replace(/^["'\s]+|["'\s]+$/g, '');
+  const configured = getDelhiveryPickupLocation();
+  const candidates = [
+    cleanPreferred,
+    configured,
+    'amrparfumes',
+    'amrrparfumes',
+    'AMRR Perfumes',
+    'AMRR Parfumes',
+    'amrrperfumes',
+    'AmrParfumes',
+    'AMRRPerfumes',
+    'AMRRParfumes',
+    'AMR Parfumes',
+    'AMRPerfumes'
+  ].filter(Boolean);
+
+  return Array.from(new Set(candidates));
 };
 
 export const getDelhiveryBaseUrl = (): string => {
