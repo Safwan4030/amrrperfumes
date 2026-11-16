@@ -231,7 +231,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
     if (isAuthenticated) {
       getDelhiveryStatus().then((status) => {
         setDelhiveryHealth(status);
-        setCustomPickupLocation((prev) => prev || status.pickupLocation || 'amrparfumes');
+        setCustomPickupLocation((prev) => prev || status.pickupLocation || 'amrrparfumes');
       }).catch(() => {});
       const unsubscribeMessages = subscribeToMessages((msgs) => {
         setMessages(msgs);
@@ -760,12 +760,19 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
     try {
       const targetPickup = customPickupLocation.trim() || delhiveryHealth?.pickupLocation || undefined;
       const res = await createDelhiveryShipment(order, isTestMode, targetPickup);
+      if (res.warehouseVerified && res.pickupLocation) {
+        setCustomPickupLocation(res.pickupLocation);
+        try {
+          localStorage.setItem('amrr_delhivery_warehouse', res.pickupLocation);
+        } catch {}
+      }
+
       if (res.success && res.awbNumber) {
         const updatedOrder: Order = {
           ...order,
           awbNumber: res.awbNumber,
           delhiveryStatus: 'Manifested',
-          delhiveryPickupLocation: res.pickupLocation || targetPickup || 'amrparfumes',
+          delhiveryPickupLocation: res.pickupLocation || targetPickup || 'amrrparfumes',
           delhiveryShipmentCreatedAt: new Date().toISOString(),
           delhiveryTrackingUrl: `https://www.delhivery.com/track/package/${res.awbNumber}`,
           status: 'Shipped',
@@ -782,9 +789,14 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
           text: `Shipment manifested! AWB: ${res.awbNumber} (Pickup: ${res.pickupLocation})`
         });
       } else {
+        const cleanError = res.insufficientBalance
+          ? `Warehouse "${res.pickupLocation}" verified — recharge Delhivery One prepaid wallet (Billing → Recharge Wallet) and retry.`
+          : (res.error || 'Delhivery shipment creation failed.');
+
         const updatedOrder: Order = {
           ...order,
-          delhiveryError: res.error || 'Delhivery shipment creation failed.'
+          ...(res.warehouseVerified && res.pickupLocation ? { delhiveryPickupLocation: res.pickupLocation } : {}),
+          delhiveryError: cleanError
         };
         if (onUpdateOrder) {
           onUpdateOrder(updatedOrder);

@@ -146,6 +146,8 @@ export interface DelhiveryShipmentResponse {
   raw?: any;
   error?: string;
   warehouseMissing?: boolean;
+  warehouseVerified?: boolean;
+  insufficientBalance?: boolean;
   attemptedLocations?: string[];
 }
 

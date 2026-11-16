@@ -119,10 +119,14 @@ export async function createDelhiveryShipment(
       return {
         success: false,
         orderId: order.id,
-        pickupLocation: data.pickupLocation || pickupLocation || 'amrparfumes',
+        pickupLocation: data.pickupLocation || pickupLocation || 'amrrparfumes',
         status: 'Processing',
         message: data.error || data.message || 'Failed to manifest Delhivery shipment.',
-        error: data.error || data.message || 'Shipment creation failed on carrier API.'
+        error: data.error || data.message || 'Shipment creation failed on carrier API.',
+        insufficientBalance: Boolean(data.insufficientBalance),
+        warehouseVerified: Boolean(data.warehouseVerified),
+        warehouseMissing: Boolean(data.warehouseMissing),
+        attemptedLocations: data.attemptedLocations
       };
     }
 
@@ -132,7 +136,7 @@ export async function createDelhiveryShipment(
     return {
       success: false,
       orderId: order.id,
-      pickupLocation: pickupLocation || 'amrparfumes',
+      pickupLocation: pickupLocation || 'amrrparfumes',
       status: 'Processing',
       message: err.message || 'Network error connecting to Delhivery shipment API.',
       error: err.message || 'Network error'
@@ -207,7 +211,7 @@ export async function getDelhiveryStatus(): Promise<{
     if (!response.ok) {
       return {
         isConfigured: false,
-        pickupLocation: 'amrparfumes',
+        pickupLocation: 'amrrparfumes',
         environment: 'production'
       };
     }
@@ -215,7 +219,7 @@ export async function getDelhiveryStatus(): Promise<{
   } catch {
     return {
       isConfigured: false,
-      pickupLocation: 'amrparfumes',
+      pickupLocation: 'amrrparfumes',
       environment: 'production'
     };
   }

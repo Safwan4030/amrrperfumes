@@ -2,24 +2,25 @@ import dotenv from 'dotenv';
 
 dotenv.config();
 
-export const getDelhiveryToken = (): string => {
+export const getDelhiveryToken = () => {
   const token = process.env.DELHIVERY_API_TOKEN || '';
   return token.trim().replace(/^["'\s]+|["'\s]+$/g, '');
 };
 
-export const getDelhiveryPickupLocation = (): string => {
-  const loc = (process.env.DELHIVERY_PICKUP_LOCATION || 'amrparfumes').trim().replace(/^["'\s]+|["'\s]+$/g, '');
-  return loc || 'amrparfumes';
+export const getDelhiveryPickupLocation = () => {
+  const loc = (process.env.DELHIVERY_PICKUP_LOCATION || 'amrrparfumes').trim().replace(/^["'\s]+|["'\s]+$/g, '');
+  return loc || 'amrrparfumes';
 };
 
-export const getDelhiveryPickupCandidates = (preferred?: string): string[] => {
+export const getDelhiveryPickupCandidates = (preferred) => {
   const cleanPreferred = (preferred || '').trim().replace(/^["'\s]+|["'\s]+$/g, '');
   const configured = getDelhiveryPickupLocation();
   const candidates = [
     cleanPreferred,
-    configured,
-    'amrparfumes',
     'amrrparfumes',
+    configured,
+    'Amrrparfumes',
+    'amrparfumes',
     'AMRR Perfumes',
     'AMRR Parfumes',
     'amrrperfumes',
@@ -33,7 +34,7 @@ export const getDelhiveryPickupCandidates = (preferred?: string): string[] => {
   return Array.from(new Set(candidates));
 };
 
-export const getDelhiveryBaseUrl = (): string => {
+export const getDelhiveryBaseUrl = () => {
   const env = (process.env.DELHIVERY_ENV || 'production').trim().toLowerCase();
   if (env === 'staging' || env === 'sandbox') {
     return 'https://staging-express.delhivery.com';
@@ -41,7 +42,7 @@ export const getDelhiveryBaseUrl = (): string => {
   return 'https://track.delhivery.com';
 };
 
-export const getDelhiveryHeaders = (customHeaders?: Record<string, string>) => {
+export const getDelhiveryHeaders = (customHeaders) => {
   const token = getDelhiveryToken();
   return {
     'Accept': 'application/json',

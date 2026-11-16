@@ -217,7 +217,12 @@ export const RazorpayModal: React.FC<RazorpayModalProps> = ({
         baseOrder.status = 'Shipped';
       } else {
         baseOrder.status = 'Confirmed';
-        baseOrder.delhiveryError = deliveryResult.error || 'Delhivery shipment creation pending dispatch.';
+        if (deliveryResult.warehouseVerified && deliveryResult.pickupLocation) {
+          baseOrder.delhiveryPickupLocation = deliveryResult.pickupLocation;
+        }
+        baseOrder.delhiveryError = deliveryResult.insufficientBalance
+          ? 'Awaiting Delhivery prepaid wallet recharge before AWB manifest.'
+          : (deliveryResult.error || 'Delhivery shipment creation pending dispatch.');
       }
     } catch (dErr: any) {
       baseOrder.status = 'Confirmed';

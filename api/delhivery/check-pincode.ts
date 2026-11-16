@@ -1,5 +1,5 @@
 import type { VercelRequest, VercelResponse } from '@vercel/node';
-import { getDelhiveryToken, getDelhiveryBaseUrl, getDelhiveryHeaders } from './config.ts';
+import { getDelhiveryToken, getDelhiveryBaseUrl, getDelhiveryHeaders } from './config.js';
 
 export default async function handler(req: VercelRequest, res: VercelResponse) {
   res.setHeader('Access-Control-Allow-Credentials', 'true');

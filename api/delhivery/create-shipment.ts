@@ -1,5 +1,5 @@
 import type { VercelRequest, VercelResponse } from '@vercel/node';
-import { getDelhiveryToken, getDelhiveryPickupLocation, getDelhiveryPickupCandidates, getDelhiveryBaseUrl } from './config.ts';
+import { getDelhiveryToken, getDelhiveryPickupLocation, getDelhiveryPickupCandidates, getDelhiveryBaseUrl } from './config.js';
 
 const isWarehouseMissingError = (msg: string, data: any): boolean => {
   const combined = `${msg || ''} ${data?.rmk || ''} ${data?.error || ''} ${JSON.stringify(data?.packages?.[0]?.remarks || '')}`.toLowerCase();
@@ -9,6 +9,18 @@ const isWarehouseMissingError = (msg: string, data: any): boolean => {
     combined.includes('pickup location')
   );
 };
+
+const isInsufficientBalanceError = (msg: string, data: any): boolean => {
+  const combined = `${msg || ''} ${data?.rmk || ''} ${data?.error || ''} ${JSON.stringify(data?.packages?.[0]?.remarks || '')}`.toLowerCase();
+  return (
+    combined.includes('insufficient balance') ||
+    combined.includes('prepaid client manifest charge') ||
+    combined.includes('wallet balance')
+  );
+};
+
+const buildInsufficientBalanceMessage = (pickupName: string): string =>
+  `Pickup warehouse "${pickupName}" is verified, but Delhivery declined shipment creation because your Delhivery One prepaid wallet balance is insufficient. Please recharge your wallet in Delhivery One (Billing → Recharge Wallet) and retry Dispatch.`;
 
 export default async function handler(req: VercelRequest, res: VercelResponse) {
   res.setHeader('Access-Control-Allow-Credentials', 'true');
@@ -100,7 +112,7 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
       products_desc: productsDescription.substring(0, 250),
       hsn_code: '330300', // HSN code for perfumes & toilet waters
       cod_amount: isCod ? String(totalAmount || 0) : '0',
-      order_date: new Date().toISOString(),
+      order_date: new Date().toISOString().replace('T', ' ').slice(0, 19),
       total_amount: Number(totalAmount || 0),
       seller_add: 'AMRR Perfumes Logistics Hub',
       seller_name: 'AMRR Perfumes',
@@ -166,7 +178,18 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
           matchedWarehouseMissing = true;
           continue;
         }
-        console.warn(`[Delhivery] Shipment HTTP ${delhiveryRes.status} for "${candidatePickup}":`, httpErrMsg);
+        if (isInsufficientBalanceError(httpErrMsg, responseData)) {
+          console.log(`[Delhivery] Warehouse "${candidatePickup}" verified; awaiting Delhivery One prepaid wallet recharge.`);
+          return res.status(200).json({
+            success: false,
+            insufficientBalance: true,
+            warehouseVerified: true,
+            pickupLocation: candidatePickup,
+            error: buildInsufficientBalanceMessage(candidatePickup),
+            raw: responseData
+          });
+        }
+        console.log(`[Delhivery] Manifest declined for "${candidatePickup}" (HTTP ${delhiveryRes.status}).`);
         return res.status(200).json({
           success: false,
           error: httpErrMsg,
@@ -204,9 +227,23 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
       }
 
       matchedWarehouseMissing = false;
-      console.warn(`[Delhivery] Package creation declined for "${candidatePickup}":`, errorMsg);
+
+      if (isInsufficientBalanceError(errorMsg, responseData)) {
+        console.log(`[Delhivery] Warehouse "${candidatePickup}" verified; awaiting Delhivery One prepaid wallet recharge.`);
+        return res.status(200).json({
+          success: false,
+          insufficientBalance: true,
+          warehouseVerified: true,
+          pickupLocation: candidatePickup,
+          error: buildInsufficientBalanceMessage(candidatePickup),
+          raw: responseData
+        });
+      }
+
+      console.log(`[Delhivery] Manifest declined for "${candidatePickup}".`);
       return res.status(200).json({
         success: false,
+        warehouseVerified: true,
         error: errorMsg,
         pickupLocation: candidatePickup,
         raw: responseData
@@ -214,7 +251,7 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
     }
 
     const friendlyWarehouseMsg = `Pickup warehouse "${preferredPickup}" was not found in your Delhivery One account. Please check Settings -> Warehouses in Delhivery One for your exact case-sensitive warehouse name and update DELHIVERY_PICKUP_LOCATION (or enter it in Admin Dispatch).`;
-    console.warn(`[Delhivery] Warehouse lookup miss after trying [${attemptedLocations.join(', ')}]: ${lastErrorMsg}`);
+    console.log(`[Delhivery] Warehouse lookup miss after trying [${attemptedLocations.join(', ')}].`);
 
     return res.status(200).json({
       success: false,
@@ -225,7 +262,7 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
       raw: lastResponseData
     });
   } catch (error: any) {
-    console.warn('Delhivery create-shipment warning:', error?.message || error);
+    console.log('[Delhivery] Shipment route fallback:', error?.message || 'Network unavailable');
     return res.status(200).json({
       success: false,
       error: error?.message || 'Unable to reach Delhivery shipment creation API right now.'
