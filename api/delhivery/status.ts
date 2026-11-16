@@ -1,5 +1,5 @@
 import type { VercelRequest, VercelResponse } from '@vercel/node';
-import { getDelhiveryToken, getDelhiveryPickupLocation, getDelhiveryBaseUrl } from './config';
+import { getDelhiveryToken, getDelhiveryPickupLocation, getDelhiveryBaseUrl } from './config.ts';
 
 export default async function handler(req: VercelRequest, res: VercelResponse) {
   res.setHeader('Access-Control-Allow-Credentials', 'true');

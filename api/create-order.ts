@@ -1,6 +1,8 @@
 import type { VercelRequest, VercelResponse } from '@vercel/node';
 import Razorpay from 'razorpay';
 import dotenv from 'dotenv';
+import fs from 'fs';
+import path from 'path';
 
 dotenv.config();
 
@@ -33,7 +35,8 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
       try {
         const { initializeApp, getApps } = await import('firebase/app');
         const { getFirestore, doc, getDoc } = await import('firebase/firestore');
-        const fsConfig = require('../firebase-applet-config.json');
+        const configPath = path.resolve(process.cwd(), 'firebase-applet-config.json');
+        const fsConfig = JSON.parse(fs.readFileSync(configPath, 'utf8'));
         const fsApp = getApps().length === 0 ? initializeApp(fsConfig) : getApps()[0];
         const fsDb = getFirestore(fsApp, fsConfig.firestoreDatabaseId);
 

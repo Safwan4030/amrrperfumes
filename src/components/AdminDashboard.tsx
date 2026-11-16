@@ -1,5 +1,5 @@
 import React, { useState, useEffect, useRef } from 'react';
-import { motion, AnimatePresence } from 'framer-motion';
+import { motion, AnimatePresence, Reorder } from 'framer-motion';
 import { 
   X, 
   ShieldAlert, 
@@ -46,10 +46,12 @@ import {
   subscribeToCustomerLeads,
   syncExistingOrdersToCustomerLeads,
   saveProductToFirestore,
+  saveProductOrderToFirestore,
   deleteProductFromFirestore
 } from '../lib/firebase';
 import { AdminCustomersTab } from './AdminCustomersTab';
 import { AdminTrafficTab } from './AdminTrafficTab';
+import { SortableProductRow } from './SortableProductRow';
 import { 
   createDelhiveryShipment, 
   trackDelhiveryShipment, 
@@ -68,6 +70,7 @@ interface AdminDashboardProps {
   onOpenLogin?: () => void;
   onUpdateProduct: (updated: Product) => void;
   onAddProduct?: (newProduct: Product) => void;
+  onReorderProducts?: (reordered: Product[]) => Promise<void> | void;
   onDeleteProduct?: (productId: string) => void;
   onUpdateOrder?: (updated: Order) => void;
 }
@@ -82,6 +85,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
   onOpenLogin,
   onUpdateProduct,
   onAddProduct,
+  onReorderProducts,
   onDeleteProduct,
   onUpdateOrder
 }) => {
@@ -114,9 +118,21 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
   const [inboxSearch, setInboxSearch] = useState('');
   const [deletingMessageId, setDeletingMessageId] = useState<string | null>(null);
 
-  // Inventory Tab Search & Filter
+  // Inventory Tab Search, Filter & Drag-and-Drop Reorder State
   const [inventorySearch, setInventorySearch] = useState('');
   const [inventoryCategoryFilter, setInventoryCategoryFilter] = useState('all');
+  const [orderedProducts, setOrderedProducts] = useState<Product[]>(products);
+  const [draggingProductId, setDraggingProductId] = useState<string | null>(null);
+  const [isSavingOrder, setIsSavingOrder] = useState(false);
+  const orderedProductsRef = useRef<Product[]>(products);
+  const preDragOrderIdsRef = useRef<string[]>([]);
+
+  useEffect(() => {
+    if (!draggingProductId && !isSavingOrder) {
+      setOrderedProducts(products);
+      orderedProductsRef.current = products;
+    }
+  }, [products, draggingProductId, isSavingOrder]);
 
   // Product Add / Edit Modal State
   const [isProductModalOpen, setIsProductModalOpen] = useState(false);
@@ -138,6 +154,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
     category: 'Extrait de Parfum',
     customCategory: '',
     family: 'Woody Oud',
+    customFamily: '',
     price50ml: 999,
     originalPrice50ml: 1299,
     costPrice: 400,
@@ -255,6 +272,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
       category: 'Extrait de Parfum',
       customCategory: '',
       family: 'Woody Oud',
+      customFamily: '',
       price50ml: 999,
       originalPrice50ml: 1299,
       costPrice: 400,
@@ -290,8 +308,23 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
     setEditingOriginalId(p.id);
     setFormErrorMessage(null);
     setFormSuccessMessage(null);
-    const standardCategories = ['Extrait de Parfum', 'Perfume Oil', 'Concentrated Attar', 'Cologne', 'Body Mist'];
+    const standardCategories = ['Extrait de Parfum', 'Eau de Parfum', 'Perfume Oil', 'Concentrated Attar', 'Cologne', 'Body Mist'];
     const isStandard = standardCategories.includes(p.category);
+
+    const standardFamilies = [
+      'Woody Oud',
+      'Fresh Aquatic',
+      'Oriental Floral',
+      'Spicy Amber',
+      'Gourmand Citrus',
+      'Solar Amber Floral',
+      'Regal Musk',
+      'Fresh Citrus Oud',
+      'Warm Spicy Amber',
+      'Aromatic Leather'
+    ];
+    const currentFamily = p.family || 'Woody Oud';
+    const isStandardFamily = standardFamilies.includes(currentFamily);
 
     const initialGallery = Array.isArray(p.gallery) && p.gallery.length > 0
       ? p.gallery
@@ -302,7 +335,8 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
       subtitle: p.subtitle || `${p.category} (50 ml)`,
       category: isStandard ? p.category : 'Custom',
       customCategory: isStandard ? '' : p.category,
-      family: p.family || 'Woody Oud',
+      family: isStandardFamily ? currentFamily : 'Custom',
+      customFamily: isStandardFamily ? '' : currentFamily,
       price50ml: p.price50ml,
       originalPrice50ml: p.originalPrice50ml || Math.round(p.price50ml * 1.25),
       costPrice: p.costPrice || p.cogs || 400,
@@ -425,6 +459,10 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
         ? (formState.customCategory.trim() || 'Extrait de Parfum')
         : formState.category;
 
+      const effectiveFamily = formState.family === 'Custom'
+        ? (formState.customFamily.trim() || 'Woody Oud')
+        : (formState.family.trim() || 'Woody Oud');
+
       const parseNotes = (str: string) => 
         str.split(',').map(s => s.trim()).filter(Boolean);
 
@@ -457,7 +495,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
         name: formState.name.trim(),
         subtitle: formState.subtitle.trim() || `${effectiveCategory} (50 ml)`,
         category: effectiveCategory,
-        family: formState.family.trim() || 'Woody Oud',
+        family: effectiveFamily,
         price50ml: Number(formState.price50ml),
         originalPrice50ml: Number(formState.originalPrice50ml) || undefined,
         costPrice: Number(formState.costPrice) || undefined,
@@ -492,6 +530,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
         isBestSeller: formState.isBestSeller,
         isNewArrival: formState.isNewArrival,
         isLimitedEdition: formState.isLimitedEdition,
+        displayOrder: existing?.displayOrder ?? products.length,
         updatedAt: new Date().toISOString()
       };
 
@@ -569,6 +608,71 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
       await saveProductToFirestore(updated);
     } catch (err) {
       console.error('Error toggling publish status in Firestore:', err);
+    }
+  };
+
+  const handlePrepareDrag = () => {
+    preDragOrderIdsRef.current = orderedProductsRef.current.map(p => p.id);
+  };
+
+  const handleProductDragStart = (productId: string) => {
+    if (preDragOrderIdsRef.current.length === 0) {
+      preDragOrderIdsRef.current = orderedProductsRef.current.map(p => p.id);
+    }
+    setDraggingProductId(productId);
+  };
+
+  const handleLiveReorder = (newVisibleOrder: Product[]) => {
+    const isFiltered =
+      inventorySearch.trim() !== '' || inventoryCategoryFilter !== 'all';
+
+    let nextFullOrder: Product[];
+    if (!isFiltered) {
+      nextFullOrder = newVisibleOrder;
+    } else {
+      const visibleIds = new Set(newVisibleOrder.map(p => p.id));
+      let subsetIdx = 0;
+      nextFullOrder = orderedProductsRef.current.map(item =>
+        visibleIds.has(item.id) ? newVisibleOrder[subsetIdx++] : item
+      );
+    }
+
+    orderedProductsRef.current = nextFullOrder;
+    setOrderedProducts(nextFullOrder);
+  };
+
+  const handleProductDragEnd = async () => {
+    setDraggingProductId(null);
+    const finalOrder = orderedProductsRef.current;
+    const prevIds = preDragOrderIdsRef.current;
+    const hasChanged =
+      prevIds.length === finalOrder.length &&
+      finalOrder.some((p, idx) => p.id !== prevIds[idx]);
+
+    if (!hasChanged) return;
+
+    setIsSavingOrder(true);
+    try {
+      if (onReorderProducts) {
+        await onReorderProducts(finalOrder);
+      } else {
+        await saveProductOrderToFirestore(finalOrder);
+      }
+      setInventoryActionNotice({
+        text: 'Product display order saved — storefront updated.',
+        type: 'success'
+      });
+    } catch (err: any) {
+      console.error('Error saving product order:', err);
+      setInventoryActionNotice({
+        text: `Failed to save product order: ${err?.message || 'Database error'}`,
+        type: 'error'
+      });
+    } finally {
+      setIsSavingOrder(false);
+      setTimeout(() => {
+        setInventoryActionNotice(null);
+      }, 3500);
     }
   };
 
@@ -1226,16 +1330,27 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                   </div>
 
                   {/* Summary Metric Chips */}
-                  <div className="flex flex-wrap items-center gap-2 text-xs">
-                    <span className="px-2.5 py-1 rounded-md bg-gray-100 text-gray-800 font-semibold border border-gray-200">
-                      Total Fragrances: <strong className="text-black">{products.length}</strong>
-                    </span>
-                    <span className="px-2.5 py-1 rounded-md bg-emerald-50 text-emerald-800 font-semibold border border-emerald-200">
-                      In Stock: <strong className="text-emerald-950">{products.filter(p => p.stockQuantity > 0).length}</strong>
-                    </span>
-                    <span className="px-2.5 py-1 rounded-md bg-amber-50 text-amber-800 font-semibold border border-amber-200">
-                      Low Stock (&lt;10): <strong className="text-amber-950">{products.filter(p => p.stockQuantity > 0 && p.stockQuantity < 10).length}</strong>
-                    </span>
+                  <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
+                    <div className="flex flex-wrap items-center gap-2">
+                      <span className="px-2.5 py-1 rounded-md bg-gray-100 text-gray-800 font-semibold border border-gray-200">
+                        Total Fragrances: <strong className="text-black">{orderedProducts.length}</strong>
+                      </span>
+                      <span className="px-2.5 py-1 rounded-md bg-emerald-50 text-emerald-800 font-semibold border border-emerald-200">
+                        In Stock: <strong className="text-emerald-950">{orderedProducts.filter(p => p.stockQuantity > 0).length}</strong>
+                      </span>
+                      <span className="px-2.5 py-1 rounded-md bg-amber-50 text-amber-800 font-semibold border border-amber-200">
+                        Low Stock (&lt;10): <strong className="text-amber-950">{orderedProducts.filter(p => p.stockQuantity > 0 && p.stockQuantity < 10).length}</strong>
+                      </span>
+                    </div>
+                    <div className="flex items-center gap-2 text-[11px] text-gray-500 font-medium">
+                      {isSavingOrder ? (
+                        <span className="inline-flex items-center gap-1.5 text-black font-semibold">
+                          <Loader2 className="w-3.5 h-3.5 animate-spin" /> Saving display order...
+                        </span>
+                      ) : (
+                        <span>Drag <strong className="text-black font-mono">☰</strong> to reorder catalog &amp; storefront</span>
+                      )}
+                    </div>
                   </div>
 
                   {/* Action Notification Banner */}
@@ -1263,156 +1378,71 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                     </motion.div>
                   )}
 
-                  {/* Products Table */}
-                  <div className="overflow-x-auto border border-gray-200 rounded-xl bg-white">
-                    <table className="w-full text-left text-xs border-collapse">
-                      <thead>
-                        <tr className="bg-gray-100 text-black font-bold border-b border-gray-200">
-                          <th className="p-3">Perfume &amp; Photo</th>
-                          <th className="p-3">Category &amp; Accord</th>
-                          <th className="p-3">50ml Price</th>
-                          <th className="p-3">Inventory Stock</th>
-                          <th className="p-3">Visibility</th>
-                          <th className="p-3">Actions</th>
-                        </tr>
-                      </thead>
-                      <tbody className="divide-y divide-gray-200">
-                        {products
-                          .filter(p => {
-                            const q = inventorySearch.toLowerCase().trim();
-                            const matchesSearch = !q || 
-                              p.name.toLowerCase().includes(q) ||
-                              p.category.toLowerCase().includes(q) ||
-                              (p.family && p.family.toLowerCase().includes(q)) ||
-                              (p.notes?.top && p.notes.top.some(n => n.toLowerCase().includes(q))) ||
-                              (p.notes?.base && p.notes.base.some(n => n.toLowerCase().includes(q)));
-                            const matchesCat = inventoryCategoryFilter === 'all' || p.category.toLowerCase() === inventoryCategoryFilter.toLowerCase();
-                            return matchesSearch && matchesCat;
-                          })
-                          .map((p) => (
-                            <tr key={p.id} className="hover:bg-gray-50/80 transition-colors">
-                              <td className="p-3">
-                                <div className="flex items-center gap-3">
-                                  <div className="w-12 h-12 rounded-lg bg-gray-50 border border-gray-200 overflow-hidden flex-shrink-0 flex items-center justify-center p-1 relative">
-                                    <img 
-                                      src={p.image} 
-                                      alt={p.name} 
-                                      referrerPolicy="no-referrer" 
-                                      className="w-full h-full object-contain" 
-                                    />
-                                  </div>
-                                  <div className="space-y-0.5">
-                                    <div className="flex items-center gap-1.5 flex-wrap">
-                                      <span className="font-bold text-black text-sm">{p.name}</span>
-                                      {p.isBestSeller && (
-                                        <span className="px-1.5 py-0.2 text-[9px] bg-amber-100 text-amber-900 font-bold rounded">
-                                          Bestseller
-                                        </span>
-                                      )}
-                                      {p.isNewArrival && (
-                                        <span className="px-1.5 py-0.2 text-[9px] bg-blue-100 text-blue-900 font-bold rounded">
-                                          New
-                                        </span>
-                                      )}
-                                      {p.isLimitedEdition && (
-                                        <span className="px-1.5 py-0.2 text-[9px] bg-purple-100 text-purple-900 font-bold rounded">
-                                          Limited
-                                        </span>
-                                      )}
-                                    </div>
-                                    <span className="text-[11px] text-gray-500 block font-normal">{p.subtitle}</span>
-                                  </div>
-                                </div>
-                              </td>
+                  {/* Reorderable Products List */}
+                  <div className="border border-gray-200 rounded-xl bg-white overflow-hidden">
+                    <div className="hidden lg:grid lg:grid-cols-[92px_minmax(220px,2fr)_minmax(140px,1.2fr)_110px_135px_95px_125px] items-center gap-3 p-3 bg-gray-100 text-black font-bold text-xs border-b border-gray-200">
+                      <span>Order</span>
+                      <span>Perfume &amp; Photo</span>
+                      <span>Category &amp; Accord</span>
+                      <span>50ml Price</span>
+                      <span>Inventory Stock</span>
+                      <span>Visibility</span>
+                      <span>Actions</span>
+                    </div>
 
-                              <td className="p-3 align-middle">
-                                <span className="px-2 py-0.5 rounded-md text-[11px] font-semibold bg-gray-100 text-gray-800 border border-gray-200">
-                                  {p.category}
-                                </span>
-                                {p.family && (
-                                  <span className="text-[10px] text-gray-500 block mt-1 font-medium">{p.family}</span>
-                                )}
-                              </td>
+                    {(() => {
+                      const visibleProducts = orderedProducts.filter(p => {
+                        const q = inventorySearch.toLowerCase().trim();
+                        const matchesSearch = !q ||
+                          p.name.toLowerCase().includes(q) ||
+                          p.category.toLowerCase().includes(q) ||
+                          (p.family && p.family.toLowerCase().includes(q)) ||
+                          (p.notes?.top && p.notes.top.some(n => n.toLowerCase().includes(q))) ||
+                          (p.notes?.base && p.notes.base.some(n => n.toLowerCase().includes(q)));
+                        const matchesCat = inventoryCategoryFilter === 'all' || p.category.toLowerCase() === inventoryCategoryFilter.toLowerCase();
+                        return matchesSearch && matchesCat;
+                      });
 
-                              <td className="p-3 align-middle">
-                                <div className="font-bold text-black text-sm">
-                                  {formatPrice(p.price50ml, currency)}
-                                </div>
-                                {p.originalPrice50ml && p.originalPrice50ml > p.price50ml && (
-                                  <span className="text-[10px] text-gray-400 line-through block">
-                                    {formatPrice(p.originalPrice50ml, currency)}
-                                  </span>
-                                )}
-                              </td>
+                      if (visibleProducts.length === 0) {
+                        return (
+                          <div className="p-8 text-center text-xs text-gray-500">
+                            No perfumes match your current search or category filter.
+                          </div>
+                        );
+                      }
 
-                              <td className="p-3 align-middle">
-                                <span className={`px-2.5 py-1 rounded-full text-[11px] font-bold inline-flex items-center gap-1.5 ${
-                                  p.stockQuantity <= 0
-                                    ? 'bg-red-50 text-red-700 border border-red-200'
-                                    : p.stockQuantity < 10
-                                      ? 'bg-amber-50 text-amber-800 border border-amber-200'
-                                      : 'bg-emerald-50 text-emerald-800 border border-emerald-200'
-                                }`}>
-                                  <span className={`w-1.5 h-1.5 rounded-full ${p.stockQuantity <= 0 ? 'bg-red-600' : p.stockQuantity < 10 ? 'bg-amber-600' : 'bg-emerald-600'}`} />
-                                  {p.stockQuantity > 0 ? `${p.stockQuantity} in stock` : 'Out of Stock'}
-                                </span>
-                              </td>
-
-                              <td className="p-3 align-middle">
-                                <button
-                                  type="button"
-                                  onClick={() => handleTogglePublish(p)}
-                                  className={`px-2.5 py-1 rounded-full text-[11px] font-bold inline-flex items-center gap-1.5 transition-colors cursor-pointer ${
-                                    p.isPublished === false
-                                      ? 'bg-gray-100 text-gray-600 hover:bg-gray-200 border border-gray-300'
-                                      : 'bg-emerald-50 text-emerald-800 hover:bg-emerald-100 border border-emerald-200'
-                                  }`}
-                                  title={p.isPublished === false ? 'Currently hidden. Click to publish on public storefront' : 'Currently published. Click to hide from public storefront'}
-                                >
-                                  <span className={`w-1.5 h-1.5 rounded-full ${p.isPublished === false ? 'bg-gray-400' : 'bg-emerald-600'}`} />
-                                  {p.isPublished === false ? 'Hidden' : 'Live'}
-                                </button>
-                              </td>
-
-                              <td className="p-3 align-middle">
-                                <div className="flex items-center gap-2">
-                                  <button
-                                    onClick={() => handleOpenEditProduct(p)}
-                                    className="px-3 py-1.5 bg-black text-white rounded-lg text-xs font-bold hover:bg-gray-800 transition-colors flex items-center gap-1 cursor-pointer shadow-sm"
-                                  >
-                                    <Edit className="w-3.5 h-3.5" /> Edit
-                                  </button>
-
-                                  {confirmDeleteId === p.id ? (
-                                    <div className="flex items-center gap-1">
-                                      <button
-                                        onClick={() => handleDeleteProduct(p.id)}
-                                        className="px-2 py-1 bg-red-600 text-white rounded text-[10px] font-bold hover:bg-red-700 cursor-pointer"
-                                      >
-                                        Delete
-                                      </button>
-                                      <button
-                                        onClick={() => setConfirmDeleteId(null)}
-                                        className="px-2 py-1 bg-gray-200 text-gray-800 rounded text-[10px] font-bold cursor-pointer"
-                                      >
-                                        Cancel
-                                      </button>
-                                    </div>
-                                  ) : (
-                                    <button
-                                      onClick={() => setConfirmDeleteId(p.id)}
-                                      title="Delete perfume from catalog"
-                                      className="p-1.5 text-gray-400 hover:text-red-600 hover:bg-red-50 rounded-lg transition-colors cursor-pointer"
-                                    >
-                                      <Trash2 className="w-4 h-4" />
-                                    </button>
-                                  )}
-                                </div>
-                              </td>
-                            </tr>
-                          ))}
-                      </tbody>
-                    </table>
+                      return (
+                        <Reorder.Group
+                          as="div"
+                          axis="y"
+                          values={visibleProducts}
+                          onReorder={handleLiveReorder}
+                          className="divide-y divide-gray-200"
+                        >
+                          {visibleProducts.map((p) => {
+                            const fullIdx = orderedProducts.findIndex(item => item.id === p.id);
+                            return (
+                              <SortableProductRow
+                                key={p.id}
+                                product={p}
+                                positionIndex={fullIdx >= 0 ? fullIdx : 0}
+                                currency={currency}
+                                isDragging={draggingProductId === p.id}
+                                isConfirmingDelete={confirmDeleteId === p.id}
+                                onPrepareDrag={handlePrepareDrag}
+                                onDragStart={handleProductDragStart}
+                                onDragEnd={handleProductDragEnd}
+                                onTogglePublish={handleTogglePublish}
+                                onEdit={handleOpenEditProduct}
+                                onRequestDelete={setConfirmDeleteId}
+                                onConfirmDelete={handleDeleteProduct}
+                                onCancelDelete={() => setConfirmDeleteId(null)}
+                              />
+                            );
+                          })}
+                        </Reorder.Group>
+                      );
+                    })()}
                   </div>
                 </div>
               )}
@@ -1977,7 +2007,17 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                         <option value="Fresh Citrus Oud">Fresh Citrus Oud</option>
                         <option value="Warm Spicy Amber">Warm Spicy Amber</option>
                         <option value="Aromatic Leather">Aromatic Leather</option>
+                        <option value="Custom">+ Custom Fragrance Family...</option>
                       </select>
+                      {formState.family === 'Custom' && (
+                        <input
+                          type="text"
+                          value={formState.customFamily}
+                          onChange={(e) => setFormState(prev => ({ ...prev, customFamily: e.target.value }))}
+                          placeholder="Type fragrance family..."
+                          className="w-full mt-1.5 p-1.5 bg-white border border-gray-300 rounded-lg text-black text-xs outline-none"
+                        />
+                      )}
                     </div>
 
                     <div>

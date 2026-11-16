@@ -30,6 +30,8 @@ import {
   subscribeToProducts,
   getProductsFromFirestore,
   saveProductToFirestore,
+  saveProductOrderToFirestore,
+  sortProductsByDisplayOrder,
   deleteProductFromFirestore,
   getDeletedProductIds,
   recordProductDeleted
@@ -44,14 +46,17 @@ export default function App() {
       if (saved) {
         const parsed = JSON.parse(saved);
         if (Array.isArray(parsed) && parsed.length > 0) {
-          return parsed.filter((p: Product) => !deletedIds.includes(p.id) && (p as any).isDeleted !== true);
+          return sortProductsByDisplayOrder(
+            parsed.filter((p: Product) => !deletedIds.includes(p.id) && (p as any).isDeleted !== true)
+          );
         }
       }
     } catch (e) {
       console.warn('Failed to load custom products from localStorage', e);
     }
-    return INITIAL_PRODUCTS.filter((p: Product) => !deletedIds.includes(p.id));
+    return sortProductsByDisplayOrder(INITIAL_PRODUCTS.filter((p: Product) => !deletedIds.includes(p.id)));
   });
+  const isReorderingRef = useRef(false);
   const [currency, setCurrency] = useState<Currency>('INR');
   const [activeCategory, setActiveCategory] = useState<string>('all');
 
@@ -63,9 +68,9 @@ export default function App() {
     // 1. Immediate fresh direct server read on mount
     getProductsFromFirestore()
       .then((serverProducts) => {
-        if (isSubscribed && serverProducts && serverProducts.length > 0) {
+        if (isSubscribed && !isReorderingRef.current && serverProducts && serverProducts.length > 0) {
           const deletedIds = getDeletedProductIds();
-          const filtered = serverProducts.filter(p => !deletedIds.includes(p.id));
+          const filtered = sortProductsByDisplayOrder(serverProducts.filter(p => !deletedIds.includes(p.id)));
           if (filtered.length > 0) {
             setProducts(filtered);
             try {
@@ -78,9 +83,9 @@ export default function App() {
 
     // 2. Real-time Snapshot Listener: triggers immediately whenever Admin changes anything
     const unsubscribe = subscribeToProducts((firestoreProducts) => {
-      if (isSubscribed && firestoreProducts) {
+      if (isSubscribed && !isReorderingRef.current && firestoreProducts) {
         const deletedIds = getDeletedProductIds();
-        const filtered = firestoreProducts.filter(p => !deletedIds.includes(p.id));
+        const filtered = sortProductsByDisplayOrder(firestoreProducts.filter(p => !deletedIds.includes(p.id)));
         setProducts(filtered);
         try {
           localStorage.setItem('amrr_catalog_products', JSON.stringify(filtered));
@@ -688,11 +693,31 @@ export default function App() {
           }
         }}
         onAddProduct={async (newProduct) => {
-          setProducts((prev) => [newProduct, ...prev.filter(p => p.id !== newProduct.id)]);
+          setProducts((prev) => sortProductsByDisplayOrder([...prev.filter(p => p.id !== newProduct.id), newProduct]));
           try {
             await saveProductToFirestore(newProduct);
           } catch (err) {
             console.error('Error adding new product to database:', err);
+          }
+        }}
+        onReorderProducts={async (reorderedProducts) => {
+          const nowIso = new Date().toISOString();
+          const orderedWithIndex = reorderedProducts.map((p, idx) => ({
+            ...p,
+            displayOrder: idx,
+            updatedAt: nowIso
+          }));
+          isReorderingRef.current = true;
+          setProducts(orderedWithIndex);
+          try {
+            localStorage.setItem('amrr_catalog_products', JSON.stringify(orderedWithIndex));
+          } catch {}
+          try {
+            await saveProductOrderToFirestore(orderedWithIndex);
+          } finally {
+            setTimeout(() => {
+              isReorderingRef.current = false;
+            }, 400);
           }
         }}
         onDeleteProduct={async (productId) => {

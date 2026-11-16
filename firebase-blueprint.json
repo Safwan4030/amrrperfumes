@@ -98,6 +98,7 @@
         "isLimitedEdition": { "type": "boolean" },
         "concentration": { "type": "string" },
         "ingredients": { "type": "string" },
+        "displayOrder": { "type": "number", "description": "Display sort position across admin inventory and storefront" },
         "updatedAt": { "type": "string" }
       },
       "required": ["name", "price50ml"]

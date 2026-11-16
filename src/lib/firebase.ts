@@ -25,7 +25,8 @@ import {
   deleteDoc,
   increment,
   arrayUnion,
-  arrayRemove
+  arrayRemove,
+  writeBatch
 } from 'firebase/firestore';
 import { CustomerInboxMessage, CustomerLead, SiteVisitorStats, Order, Product, FinancialAccount, AccountingTransaction, ExpenseItem, AccountTransfer } from '../types';
 import { INITIAL_PRODUCTS, resolveProductImage } from '../data/products';
@@ -827,8 +828,90 @@ export function normalizeFirestoreProduct(id: string, data: any): Product {
     concentration: data.concentration || effectiveCategory,
     ingredients: data.ingredients || 'Alcohol Denat., Parfum (Fragrance), Aqua (Water).',
     reviews: Array.isArray(data.reviews) ? data.reviews : [],
+    displayOrder: typeof data.displayOrder === 'number' && !Number.isNaN(data.displayOrder) ? data.displayOrder : undefined,
     updatedAt: data.updatedAt || new Date().toISOString()
   };
+}
+
+enum OperationType {
+  CREATE = 'create',
+  UPDATE = 'update',
+  DELETE = 'delete',
+  LIST = 'list',
+  GET = 'get',
+  WRITE = 'write',
+}
+
+interface FirestoreErrorInfo {
+  error: string;
+  operationType: OperationType;
+  path: string | null;
+  authInfo: {
+    userId?: string | null;
+    email?: string | null;
+    emailVerified?: boolean | null;
+    isAnonymous?: boolean | null;
+    tenantId?: string | null;
+    providerInfo?: {
+      providerId?: string | null;
+      email?: string | null;
+    }[];
+  };
+}
+
+function handleFirestoreError(error: unknown, operationType: OperationType, path: string | null): never {
+  const errInfo: FirestoreErrorInfo = {
+    error: error instanceof Error ? error.message : String(error),
+    authInfo: {
+      userId: auth.currentUser?.uid,
+      email: auth.currentUser?.email,
+      emailVerified: auth.currentUser?.emailVerified,
+      isAnonymous: auth.currentUser?.isAnonymous,
+      tenantId: auth.currentUser?.tenantId,
+      providerInfo: auth.currentUser?.providerData?.map(provider => ({
+        providerId: provider.providerId,
+        email: provider.email,
+      })) || []
+    },
+    operationType,
+    path
+  };
+  console.error('Firestore Error: ', JSON.stringify(errInfo));
+  throw new Error(JSON.stringify(errInfo));
+}
+
+const LEGACY_ORDER_RANK: Record<string, number> = {
+  'khael-valley': 1,
+  'kaahf': 2,
+  'rosey-oud': 3,
+  'akoya': 4,
+  'inperial': 5,
+  'alif-escala': 6,
+  'musk-rijali': 7,
+  'armani-stronger': 8,
+  'summer-oud': 9
+};
+
+export function sortProductsByDisplayOrder(items: Product[]): Product[] {
+  return [...items].sort((a, b) => {
+    const hasOrderA = typeof a.displayOrder === 'number' && !Number.isNaN(a.displayOrder);
+    const hasOrderB = typeof b.displayOrder === 'number' && !Number.isNaN(b.displayOrder);
+
+    if (hasOrderA && hasOrderB) {
+      if (a.displayOrder! !== b.displayOrder!) {
+        return a.displayOrder! - b.displayOrder!;
+      }
+    } else if (hasOrderA) {
+      return -1;
+    } else if (hasOrderB) {
+      return 1;
+    }
+
+    const rankA = LEGACY_ORDER_RANK[a.id] ?? 9999;
+    const rankB = LEGACY_ORDER_RANK[b.id] ?? 9999;
+    if (rankA !== rankB) return rankA - rankB;
+    return a.name.localeCompare(b.name);
+  });
 }
 
 // -------------------------------------------------------------
@@ -940,33 +1023,15 @@ export function subscribeToProducts(
         items.push(normalizeFirestoreProduct(docSnap.id, data));
       });
 
-      // Maintain a stable, premium presentation order
-      const orderRank: Record<string, number> = {
-        'khael-valley': 1,
-        'kaahf': 2,
-        'rosey-oud': 3,
-        'akoya': 4,
-        'inperial': 5,
-        'alif-escala': 6,
-        'musk-rijali': 7,
-        'armani-stronger': 8,
-        'summer-oud': 9
-      };
-
-      items.sort((a, b) => {
-        const rankA = orderRank[a.id] ?? 99;
-        const rankB = orderRank[b.id] ?? 99;
-        if (rankA !== rankB) return rankA - rankB;
-        return a.name.localeCompare(b.name);
-      });
+      const sortedItems = sortProductsByDisplayOrder(items);
 
       // Update cache in localStorage for instant cold-start
       try {
-        localStorage.setItem('amrr_catalog_products', JSON.stringify(items));
+        localStorage.setItem('amrr_catalog_products', JSON.stringify(sortedItems));
         localStorage.setItem('amrr_catalog_updated_at', new Date().toISOString());
       } catch {}
 
-      callback(items);
+      callback(sortedItems);
     }, (error) => {
       console.warn('Firestore products onSnapshot warning:', error);
       if (onError) onError(error);
@@ -1028,10 +1093,46 @@ export async function getProductsFromFirestore(): Promise<Product[]> {
         items.push(normalizeFirestoreProduct(docSnap.id, data));
       }
     });
-    return items;
+    const sortedItems = sortProductsByDisplayOrder(items);
+    try {
+      localStorage.setItem('amrr_catalog_products', JSON.stringify(sortedItems));
+    } catch {}
+    return sortedItems;
   } catch (err) {
     console.warn('Error fetching products from Firestore:', err);
     return [];
+  }
+}
+
+// Atomically persist new display order for all products in Firestore & local cache
+export async function saveProductOrderToFirestore(orderedProducts: Product[]): Promise<void> {
+  const nowIso = new Date().toISOString();
+  const normalizedOrder = orderedProducts.map((p, index) => ({
+    ...p,
+    displayOrder: index,
+    updatedAt: nowIso
+  }));
+
+  try {
+    localStorage.setItem('amrr_catalog_products', JSON.stringify(normalizedOrder));
+    localStorage.setItem('amrr_catalog_updated_at', nowIso);
+  } catch {}
+
+  try {
+    const batch = writeBatch(db);
+    normalizedOrder.forEach((product, index) => {
+      const prodRef = doc(db, PRODUCTS_COL_NAME, product.id);
+      const payload = cleanForFirestore({
+        ...product,
+        displayOrder: index,
+        isDeleted: false,
+        updatedAt: nowIso
+      });
+      batch.set(prodRef, payload, { merge: true });
+    });
+    await batch.commit();
+  } catch (err) {
+    handleFirestoreError(err, OperationType.WRITE, PRODUCTS_COL_NAME);
   }
 }
 

@@ -57,6 +57,7 @@ export interface Product {
   concentration: string;
   ingredients: string;
   reviews: ProductReview[];
+  displayOrder?: number;
   updatedAt?: string;
   createdAt?: string;
   [key: string]: any;

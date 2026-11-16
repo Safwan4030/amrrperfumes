@@ -419,7 +419,12 @@ export const UserAccountModal: React.FC<UserAccountModalProps> = ({
       }
       console.warn('Google Sign-In note:', err);
       if (err?.code === 'auth/unauthorized-domain' || err?.message?.includes('unauthorized-domain')) {
-        setLoginError('Domain not authorized for Google Sign-In yet. Please add this domain to Firebase Console → Authentication → Settings → Authorized domains.');
+        const currentHost = typeof window !== 'undefined' ? window.location.hostname : '';
+        setLoginError(
+          currentHost
+            ? `Google Sign-In is not enabled for "${currentHost}" yet. Please use Email Verification Code above to sign in, or add "${currentHost}" in Firebase Console → Authentication → Settings → Authorized domains.`
+            : 'Google Sign-In is not enabled for this domain yet. Please use Email Verification Code above to sign in.'
+        );
       } else {
         setLoginError(err.message || 'Google sign-in was cancelled or unavailable.');
       }

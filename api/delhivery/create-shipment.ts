@@ -1,5 +1,5 @@
 import type { VercelRequest, VercelResponse } from '@vercel/node';
-import { getDelhiveryToken, getDelhiveryPickupLocation, getDelhiveryPickupCandidates, getDelhiveryBaseUrl } from './config';
+import { getDelhiveryToken, getDelhiveryPickupLocation, getDelhiveryPickupCandidates, getDelhiveryBaseUrl } from './config.ts';
 
 const isWarehouseMissingError = (msg: string, data: any): boolean => {
   const combined = `${msg || ''} ${data?.rmk || ''} ${data?.error || ''} ${JSON.stringify(data?.packages?.[0]?.remarks || '')}`.toLowerCase();
