@@ -68,5 +68,49 @@ service cloud.firestore {
     match /account_transfers/{docId} {
       allow read, write: if true;
     }
+
+    function isValidCouponId(couponId) {
+      return couponId.matches('^[A-Z0-9_-]{2,32}$');
+    }
+
+    function isValidCouponData(data, couponId) {
+      return data.keys().hasAll(['code', 'discountType', 'discountValue', 'isActive', 'createdAt']) &&
+        data.keys().hasOnly([
+          'id', 'code', 'discountType', 'discountValue', 'minOrderAmount',
+          'maxDiscountAmount', 'description', 'isActive', 'usageCount',
+          'createdAt', 'updatedAt'
+        ]) &&
+        data.code is string &&
+        data.code == couponId &&
+        data.code.matches('^[A-Z0-9_-]{2,32}$') &&
+        data.discountType in ['percentage', 'fixed'] &&
+        data.discountValue is number &&
+        data.discountValue > 0 &&
+        ((data.discountType == 'percentage' && data.discountValue <= 95) ||
+         (data.discountType == 'fixed' && data.discountValue <= 50000)) &&
+        data.isActive is bool &&
+        data.createdAt is string &&
+        data.createdAt.size() <= 64 &&
+        (!('id' in data) || (data.id is string && data.id == couponId)) &&
+        (!('description' in data) || (data.description is string && data.description.size() <= 160)) &&
+        (!('minOrderAmount' in data) || (data.minOrderAmount is number && data.minOrderAmount >= 0 && data.minOrderAmount <= 1000000)) &&
+        (!('maxDiscountAmount' in data) || (data.maxDiscountAmount is number && data.maxDiscountAmount >= 0 && data.maxDiscountAmount <= 1000000)) &&
+        (!('usageCount' in data) || (data.usageCount is number && data.usageCount >= 0)) &&
+        (!('updatedAt' in data) || (data.updatedAt is string && data.updatedAt.size() <= 64));
+    }
+
+    // Promotional Coupon Codes:
+    // - read: public (allows checkout & server order validation for any customer)
+    // - create/update/delete: strictly validated against blueprint schema & ID pattern
+    match /coupons/{couponId} {
+      allow list: if true;
+      allow get: if isValidCouponId(couponId);
+      allow create: if isValidCouponId(couponId) && isValidCouponData(request.resource.data, couponId);
+      allow update: if isValidCouponId(couponId) && (
+        isValidCouponData(request.resource.data, couponId) ||
+        request.resource.data.diff(resource.data).affectedKeys().hasOnly(['usageCount', 'updatedAt'])
+      );
+      allow delete: if isValidCouponId(couponId);
+    }
   }
 }

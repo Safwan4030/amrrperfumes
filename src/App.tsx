@@ -1,6 +1,6 @@
 import React, { useState, useEffect, useRef } from 'react';
 import { INITIAL_PRODUCTS } from './data/products';
-import { Product, CartItem, Order, ShippingDetails, BottleSize } from './types';
+import { Product, CartItem, Order, ShippingDetails, BottleSize, CouponCode } from './types';
 import { Currency } from './utils/helpers';
 
 // Components
@@ -34,8 +34,11 @@ import {
   sortProductsByDisplayOrder,
   deleteProductFromFirestore,
   getDeletedProductIds,
-  recordProductDeleted
+  recordProductDeleted,
+  subscribeToCoupons,
+  incrementCouponUsageInFirestore
 } from './lib/firebase';
+import { calculateCouponDiscount, findCouponInList, normalizeCouponCode } from './utils/coupons';
 
 export default function App() {
   const [showSplash, setShowSplash] = useState(true);
@@ -59,6 +62,31 @@ export default function App() {
   const isReorderingRef = useRef(false);
   const [currency, setCurrency] = useState<Currency>('INR');
   const [activeCategory, setActiveCategory] = useState<string>('all');
+  const [coupons, setCoupons] = useState<CouponCode[]>([]);
+  const [adPromoCode, setAdPromoCode] = useState<string>(() => {
+    try {
+      const params = new URLSearchParams(window.location.search);
+      const urlCode = params.get('coupon') || params.get('promo') || '';
+      if (urlCode.trim()) {
+        const clean = normalizeCouponCode(urlCode);
+        if (clean) sessionStorage.setItem('amrr_ad_coupon', clean);
+        return clean;
+      }
+      return sessionStorage.getItem('amrr_ad_coupon') || '';
+    } catch {
+      return '';
+    }
+  });
+
+  // Subscribe to real-time promotional coupon codes from Firestore
+  useEffect(() => {
+    const unsubCoupons = subscribeToCoupons((liveCoupons) => {
+      setCoupons(liveCoupons);
+    });
+    return () => {
+      if (typeof unsubCoupons === 'function') unsubCoupons();
+    };
+  }, []);
 
   // SINGLE SOURCE OF TRUTH: Subscribe to real-time Cloud Firestore products
   // Automatically synchronizes EVERY product field changed in Admin Dashboard to all devices and visitors
@@ -345,10 +373,21 @@ export default function App() {
   // Fast "Buy Now"
   const handleBuyNow = (product: Product, selectedSize: BottleSize, quantity: number) => {
     const unitPrice = product.price50ml;
+    const subtotal = unitPrice * quantity;
+    let initialDisc = 0;
+    let initialCode = '';
+    if (adPromoCode) {
+      const matched = findCouponInList(adPromoCode, coupons);
+      const evalRes = calculateCouponDiscount(matched, subtotal);
+      if (evalRes.valid && matched) {
+        initialDisc = evalRes.discountAmount;
+        initialCode = matched.code;
+      }
+    }
 
     setCartItems([{ product, selectedSize, quantity, unitPrice }]);
-    setCheckoutDiscount(0);
-    setCheckoutCoupon('');
+    setCheckoutDiscount(initialDisc);
+    setCheckoutCoupon(initialCode);
     setShowRazorpay(true);
   };
 
@@ -388,6 +427,9 @@ export default function App() {
       setSavedShipping(shippingDetails);
     }
     saveOrderToFirestore(newOrder);
+    if (newOrder.couponCode) {
+      incrementCouponUsageInFirestore(newOrder.couponCode).catch(() => {});
+    }
 
     // Capture or update customer in CRM database
     if (shippingDetails.email || shippingDetails.phone) {
@@ -576,6 +618,8 @@ export default function App() {
         onClose={() => setShowCart(false)}
         cartItems={cartItems}
         currency={currency}
+        coupons={coupons}
+        initialCouponCode={adPromoCode}
         currentUser={currentUser}
         onUpdateQuantity={handleUpdateCartQuantity}
         onRemoveItem={handleRemoveCartItem}
@@ -591,6 +635,7 @@ export default function App() {
         currency={currency}
         discountAmount={checkoutDiscount}
         couponCode={checkoutCoupon}
+        coupons={coupons}
         savedDetails={savedShipping}
         currentUser={currentUser}
         onPromptLogin={() => {

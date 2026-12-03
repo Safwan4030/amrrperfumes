@@ -431,18 +431,6 @@ export const INITIAL_PRODUCTS: Product[] = [
   }
 ];
 
-export const PRESET_IMAGES = [
-  { name: 'Khael Valley', url: khaelValleyImg },
-  { name: 'Kaahf', url: kaahfImg },
-  { name: 'Rosey Oud', url: roseyOudImg },
-  { name: 'Akoya', url: akoyaImg },
-  { name: 'Alif Escala', url: alifEscalaImg },
-  { name: 'Musk Rijali', url: muskRijaliImg },
-  { name: 'Armani Stronger', url: armaniStrongerImg },
-  { name: 'Summer Oud', url: summerOudImg },
-  { name: 'Inperial', url: inperialImg }
-];
-
 export const ASSET_IMAGE_MAP: Record<string, string> = {
   'khael-valley': khaelValleyImg,
   'kaahf': kaahfImg,

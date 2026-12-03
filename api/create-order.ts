@@ -64,15 +64,42 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
           computedSubtotal += unitPrice * qty;
         }
 
-        // Apply discount coupon if verified
-        const cleanCoupon = (couponCode || '').trim().toUpperCase();
+        // Apply discount coupon if verified against Firestore (or legacy built-in fallback)
+        const cleanCoupon = String(couponCode || '').trim().toUpperCase().replace(/[^A-Z0-9_-]/g, '');
         let discount = 0;
-        if (cleanCoupon === 'AMRR10' || cleanCoupon === 'ZEUFI10' || cleanCoupon === 'FADE10') {
-          discount = Math.round(computedSubtotal * 0.1);
+
+        if (cleanCoupon) {
+          let couponHandled = false;
+          try {
+            const couponSnap = await getDoc(doc(fsDb, 'coupons', cleanCoupon));
+            if (couponSnap.exists()) {
+              couponHandled = true;
+              const cData = couponSnap.data();
+              const minOrder = Number(cData.minOrderAmount || 0);
+              if (cData.isActive !== false && computedSubtotal >= minOrder) {
+                const discVal = Number(cData.discountValue || 0);
+                if (cData.discountType === 'fixed') {
+                  discount = Math.min(computedSubtotal, Math.max(0, Math.round(discVal)));
+                } else {
+                  discount = Math.round(computedSubtotal * (discVal / 100));
+                  if (typeof cData.maxDiscountAmount === 'number' && cData.maxDiscountAmount > 0) {
+                    discount = Math.min(discount, Math.round(cData.maxDiscountAmount));
+                  }
+                  discount = Math.min(computedSubtotal, Math.max(0, discount));
+                }
+              }
+            }
+          } catch (couponErr: any) {
+            console.warn('Firestore coupon verification note:', couponErr?.message);
+          }
+
+          if (!couponHandled && (cleanCoupon === 'AMRR10' || cleanCoupon === 'ZEUFI10' || cleanCoupon === 'FADE10')) {
+            discount = Math.round(computedSubtotal * 0.1);
+          }
         }
 
         validatedAmount = Math.max(0, computedSubtotal - discount);
-        console.log(`Server verified checkout total from Firestore: ₹${validatedAmount} (Subtotal: ₹${computedSubtotal}, Discount: ₹${discount})`);
+        console.log(`Server verified checkout total from Firestore: ₹${validatedAmount} (Subtotal: ₹${computedSubtotal}, Discount: ₹${discount}, Coupon: ${cleanCoupon || 'none'})`);
       } catch (err: any) {
         console.warn('Server-side Firestore product validation note (falling back to provided amount):', err?.message);
       }

@@ -1,14 +1,18 @@
-import React, { useState } from 'react';
+import React, { useState, useEffect } from 'react';
 import { motion, AnimatePresence } from 'framer-motion';
 import { X, Trash2, Plus, Minus, ArrowRight, Tag, ShoppingBag, Lock, CheckCircle2 } from 'lucide-react';
-import { CartItem } from '../types';
+import { CartItem, CouponCode } from '../types';
 import { Currency, formatPrice } from '../utils/helpers';
+import { calculateCouponDiscount, findCouponInList, normalizeCouponCode } from '../utils/coupons';
+import { getCouponFromFirestore } from '../lib/firebase';
 
 interface CartDrawerProps {
   isOpen: boolean;
   onClose: () => void;
   cartItems: CartItem[];
   currency: Currency;
+  coupons?: CouponCode[];
+  initialCouponCode?: string;
   currentUser?: { email: string; name: string } | null;
   onUpdateQuantity: (index: number, newQty: number) => void;
   onRemoveItem: (index: number) => void;
@@ -21,30 +25,84 @@ export const CartDrawer: React.FC<CartDrawerProps> = ({
   onClose,
   cartItems,
   currency,
+  coupons = [],
+  initialCouponCode = '',
   currentUser,
   onUpdateQuantity,
   onRemoveItem,
   onCheckout
 }) => {
-  const [coupon, setCoupon] = useState('');
-  const [appliedCoupon, setAppliedCoupon] = useState<string | null>(null);
+  const [coupon, setCoupon] = useState(initialCouponCode);
+  const [appliedCouponObj, setAppliedCouponObj] = useState<CouponCode | null>(null);
   const [couponError, setCouponError] = useState<string | null>(null);
+  const [isCheckingCoupon, setIsCheckingCoupon] = useState(false);
+
+  const subtotal = cartItems.reduce((acc, item) => acc + item.unitPrice * item.quantity, 0);
+
+  // Sync URL/ad promo code or refresh active coupon state if live coupons list updates
+  useEffect(() => {
+    if (appliedCouponObj) {
+      const updated = findCouponInList(appliedCouponObj.code, coupons);
+      if (updated) {
+        setAppliedCouponObj(updated);
+      }
+    } else if (initialCouponCode && coupons.length > 0 && subtotal > 0) {
+      const matched = findCouponInList(initialCouponCode, coupons);
+      if (matched && matched.isActive) {
+        const res = calculateCouponDiscount(matched, subtotal);
+        if (res.valid) {
+          setCoupon(matched.code);
+          setAppliedCouponObj(matched);
+          setCouponError(null);
+        }
+      }
+    }
+  }, [coupons, initialCouponCode, subtotal]);
 
   if (!isOpen) return null;
 
-  const subtotal = cartItems.reduce((acc, item) => acc + item.unitPrice * item.quantity, 0);
-  
-  const discountAmount = (appliedCoupon === 'AMRR10' || appliedCoupon === 'ZEUFI10' || appliedCoupon === 'FADE10') ? Math.round(subtotal * 0.1) : 0;
+  const evalResult = appliedCouponObj
+    ? calculateCouponDiscount(appliedCouponObj, subtotal)
+    : { valid: false, discountAmount: 0, label: '' };
+
+  const discountAmount = evalResult.valid ? evalResult.discountAmount : 0;
+  const activeCouponCode = evalResult.valid && appliedCouponObj ? appliedCouponObj.code : '';
   const finalTotal = Math.max(0, subtotal - discountAmount);
 
-  const applyCouponCode = () => {
-    const code = coupon.trim().toUpperCase();
-    if (code === 'AMRR10' || code === 'ZEUFI10' || code === 'FADE10') {
-      setAppliedCoupon('AMRR10');
-      setCouponError(null);
-    } else {
-      setCouponError('Invalid coupon code.');
+  const applyCouponCode = async () => {
+    const code = normalizeCouponCode(coupon);
+    if (!code) {
+      setCouponError('Please enter a coupon code.');
+      return;
     }
+
+    setIsCheckingCoupon(true);
+    setCouponError(null);
+
+    try {
+      let matched = findCouponInList(code, coupons);
+      if (!matched) {
+        matched = await getCouponFromFirestore(code);
+      }
+
+      const check = calculateCouponDiscount(matched, subtotal);
+      if (check.valid && matched) {
+        setAppliedCouponObj(matched);
+        setCoupon(matched.code);
+        setCouponError(null);
+      } else {
+        setAppliedCouponObj(null);
+        setCouponError(check.error || 'Invalid coupon code.');
+      }
+    } finally {
+      setIsCheckingCoupon(false);
+    }
+  };
+
+  const handleRemoveCoupon = () => {
+    setAppliedCouponObj(null);
+    setCoupon('');
+    setCouponError(null);
   };
 
   return (
@@ -162,29 +220,47 @@ export const CartDrawer: React.FC<CartDrawerProps> = ({
             <div className="p-5 border-t border-gray-200 bg-gray-50 space-y-4">
               
               {/* Promo Code Input */}
-              <div className="space-y-1">
+              <div className="space-y-1.5">
                 <div className="flex gap-2">
                   <div className="relative flex-1">
-                    <Tag className="w-4 h-4 absolute left-3 top-3 text-gray-400" />
+                    <Tag className="w-4 h-4 absolute left-3 top-2.5 text-gray-400" />
                     <input 
                       type="text"
-                      placeholder="Enter promo code"
+                      placeholder="Enter promo code (e.g. SAFWAN10)"
                       value={coupon}
-                      onChange={(e) => setCoupon(e.target.value)}
-                      className="w-full pl-9 pr-3 py-2 text-xs bg-white border border-gray-300 rounded-lg text-black focus:outline-none focus:border-black uppercase"
+                      onChange={(e) => {
+                        setCoupon(e.target.value.toUpperCase());
+                        if (couponError) setCouponError(null);
+                      }}
+                      onKeyDown={(e) => {
+                        if (e.key === 'Enter') {
+                          e.preventDefault();
+                          applyCouponCode();
+                        }
+                      }}
+                      className="w-full pl-9 pr-3 py-2 text-xs bg-white border border-gray-300 rounded-lg text-black focus:outline-none focus:border-black uppercase font-mono font-semibold"
                     />
                   </div>
                   <button
+                    type="button"
                     onClick={applyCouponCode}
-                    className="px-4 py-2 bg-black text-white text-xs font-bold uppercase rounded-lg hover:bg-gray-800 transition-colors cursor-pointer"
+                    disabled={isCheckingCoupon}
+                    className="px-4 py-2 bg-black text-white text-xs font-bold uppercase rounded-lg hover:bg-gray-800 transition-colors cursor-pointer disabled:opacity-50"
                   >
-                    Apply
+                    {isCheckingCoupon ? '...' : 'Apply'}
                   </button>
                 </div>
-                {appliedCoupon && (
-                  <p className="text-[11px] text-black font-semibold">
-                    ✓ Promo Code AMRR10 applied (10% Off)
-                  </p>
+                {activeCouponCode && (
+                  <div className="flex items-center justify-between text-[11px] text-emerald-700 font-semibold">
+                    <span>✓ Promo Code <strong>{activeCouponCode}</strong> applied ({evalResult.label})</span>
+                    <button
+                      type="button"
+                      onClick={handleRemoveCoupon}
+                      className="text-gray-500 hover:text-black underline cursor-pointer"
+                    >
+                      Remove
+                    </button>
+                  </div>
                 )}
                 {couponError && (
                   <p className="text-[11px] text-red-600 font-medium">{couponError}</p>
@@ -198,8 +274,8 @@ export const CartDrawer: React.FC<CartDrawerProps> = ({
                   <span>{formatPrice(subtotal, currency)}</span>
                 </div>
                 {discountAmount > 0 && (
-                  <div className="flex justify-between text-black font-semibold">
-                    <span>Discount (10%)</span>
+                  <div className="flex justify-between text-emerald-700 font-semibold">
+                    <span>Discount ({activeCouponCode} • {evalResult.label})</span>
                     <span>-{formatPrice(discountAmount, currency)}</span>
                   </div>
                 )}
@@ -216,7 +292,7 @@ export const CartDrawer: React.FC<CartDrawerProps> = ({
               {/* Checkout CTA */}
               <button
                 onClick={() => {
-                  onCheckout(discountAmount, appliedCoupon || '');
+                  onCheckout(discountAmount, activeCouponCode || '');
                   onClose();
                 }}
                 className="w-full py-3.5 bg-black text-white font-bold text-xs uppercase tracking-wider rounded-xl hover:bg-gray-800 transition-all shadow-md flex items-center justify-center gap-2 cursor-pointer"

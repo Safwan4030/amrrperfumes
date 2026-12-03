@@ -22,6 +22,8 @@
         "totalAmount": { "type": "number" },
         "status": { "type": "string" },
         "createdAt": { "type": "string" },
+        "couponCode": { "type": "string" },
+        "discount": { "type": "number" },
         "emailConfirmationSent": { "type": "boolean" },
         "emailSentTo": { "type": "string" }
       },
@@ -102,6 +104,24 @@
         "updatedAt": { "type": "string" }
       },
       "required": ["name", "price50ml"]
+    },
+    "coupons": {
+      "title": "Coupons",
+      "description": "Promotional coupon codes and ad campaign offers created in Admin Dashboard",
+      "type": "object",
+      "properties": {
+        "code": { "type": "string", "minLength": 2, "maxLength": 32, "pattern": "^[A-Z0-9_-]+$" },
+        "discountType": { "type": "string", "enum": ["percentage", "fixed"] },
+        "discountValue": { "type": "number" },
+        "minOrderAmount": { "type": "number" },
+        "maxDiscountAmount": { "type": "number" },
+        "description": { "type": "string", "maxLength": 160 },
+        "isActive": { "type": "boolean" },
+        "usageCount": { "type": "number" },
+        "createdAt": { "type": "string", "maxLength": 64 },
+        "updatedAt": { "type": "string", "maxLength": 64 }
+      },
+      "required": ["code", "discountType", "discountValue", "isActive", "createdAt"]
     }
   },
   "firestore": {
@@ -128,6 +148,10 @@
     "/site_analytics/{docId}": {
       "schema": { "$ref": "#/entities/site_analytics" },
       "description": "Aggregated site visitor counters"
+    },
+    "/coupons/{couponId}": {
+      "schema": { "$ref": "#/entities/coupons" },
+      "description": "Promotional coupon codes redeemable by customers at checkout"
     }
   }
 }

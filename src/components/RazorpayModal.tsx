@@ -10,13 +10,16 @@ import {
   UserCheck, 
   AlertCircle,
   Loader2,
-  PackageCheck
+  PackageCheck,
+  Tag
 } from 'lucide-react';
-import { CartItem, ShippingDetails, Order } from '../types';
+import { CartItem, ShippingDetails, Order, CouponCode } from '../types';
 import { Currency, formatPrice, generateOrderId, estimateDeliveryDate } from '../utils/helpers';
 import { createRazorpayOrder, verifyRazorpayPayment, loadRazorpayScript } from '../utils/payment';
 import { checkPincodeServiceability, createDelhiveryShipment } from '../utils/delhivery';
 import { sendOrderConfirmationEmail } from '../utils/email';
+import { calculateCouponDiscount, findCouponInList, normalizeCouponCode } from '../utils/coupons';
+import { getCouponFromFirestore } from '../lib/firebase';
 
 interface RazorpayModalProps {
   isOpen: boolean;
@@ -25,6 +28,7 @@ interface RazorpayModalProps {
   currency: Currency;
   discountAmount: number;
   couponCode: string;
+  coupons?: CouponCode[];
   savedDetails: ShippingDetails | null;
   currentUser?: { email: string; name: string; phone?: string } | null;
   onPromptLogin?: () => void;
@@ -38,6 +42,7 @@ export const RazorpayModal: React.FC<RazorpayModalProps> = ({
   currency,
   discountAmount,
   couponCode,
+  coupons = [],
   savedDetails,
   currentUser,
   onPromptLogin,
@@ -75,6 +80,13 @@ export const RazorpayModal: React.FC<RazorpayModalProps> = ({
   const [selectedUPIApp, setSelectedUPIApp] = useState<'gpay' | 'phonepe' | 'paytm'>('gpay');
   const [isProcessing, setIsProcessing] = useState(false);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
+
+  // Checkout Coupon State (allows entering coupon codes like SAFWAN10 even on direct Buy Now)
+  const [checkoutCouponInput, setCheckoutCouponInput] = useState(couponCode || '');
+  const [appliedCheckoutCoupon, setAppliedCheckoutCoupon] = useState<CouponCode | null>(null);
+  const [couponRemovedByUser, setCouponRemovedByUser] = useState(false);
+  const [checkoutCouponError, setCheckoutCouponError] = useState<string | null>(null);
+  const [isCheckingCheckoutCoupon, setIsCheckingCheckoutCoupon] = useState(false);
 
   // Delhivery Pincode verification state
   const [isCheckingPincode, setIsCheckingPincode] = useState(false);
@@ -151,11 +163,92 @@ export const RazorpayModal: React.FC<RazorpayModalProps> = ({
     }
   }, [savedDetails]);
 
+  // Sync coupon passed from CartDrawer or URL ad link whenever modal opens
+  useEffect(() => {
+    if (!isOpen) return;
+    setCouponRemovedByUser(false);
+    setCheckoutCouponError(null);
+    if (couponCode) {
+      setCheckoutCouponInput(couponCode);
+      const matched = findCouponInList(couponCode, coupons);
+      if (matched && matched.isActive) {
+        setAppliedCheckoutCoupon(matched);
+      } else {
+        setAppliedCheckoutCoupon(null);
+      }
+    } else {
+      setCheckoutCouponInput('');
+      setAppliedCheckoutCoupon(null);
+    }
+  }, [isOpen, couponCode]);
+
+  // Keep applied coupon synced with live Firestore updates
+  useEffect(() => {
+    if (appliedCheckoutCoupon) {
+      const updated = findCouponInList(appliedCheckoutCoupon.code, coupons);
+      if (updated) setAppliedCheckoutCoupon(updated);
+    } else if (couponCode && !couponRemovedByUser && coupons.length > 0) {
+      const matched = findCouponInList(couponCode, coupons);
+      if (matched && matched.isActive) {
+        setAppliedCheckoutCoupon(matched);
+      }
+    }
+  }, [coupons]);
+
   if (!isOpen) return null;
 
   const subtotal = cartItems.reduce((acc, item) => acc + item.unitPrice * item.quantity, 0);
   const shippingFee = 0;
-  const totalAmount = Math.max(0, subtotal - discountAmount);
+
+  const computedEval = appliedCheckoutCoupon
+    ? calculateCouponDiscount(appliedCheckoutCoupon, subtotal)
+    : null;
+
+  const effectiveDiscountAmount = computedEval
+    ? (computedEval.valid ? computedEval.discountAmount : 0)
+    : (!couponRemovedByUser && couponCode ? discountAmount : 0);
+
+  const effectiveCouponCode = computedEval && computedEval.valid && appliedCheckoutCoupon
+    ? appliedCheckoutCoupon.code
+    : (!couponRemovedByUser && effectiveDiscountAmount > 0 ? normalizeCouponCode(couponCode) : '');
+
+  const effectiveDiscountLabel = computedEval?.label || '';
+  const totalAmount = Math.max(0, subtotal - effectiveDiscountAmount);
+
+  const handleApplyCheckoutCoupon = async () => {
+    const cleanCode = normalizeCouponCode(checkoutCouponInput);
+    if (!cleanCode) {
+      setCheckoutCouponError('Please enter a coupon code.');
+      return;
+    }
+
+    setIsCheckingCheckoutCoupon(true);
+    setCheckoutCouponError(null);
+    try {
+      let matched = findCouponInList(cleanCode, coupons);
+      if (!matched) {
+        matched = await getCouponFromFirestore(cleanCode);
+      }
+      const res = calculateCouponDiscount(matched, subtotal);
+      if (res.valid && matched) {
+        setAppliedCheckoutCoupon(matched);
+        setCheckoutCouponInput(matched.code);
+        setCouponRemovedByUser(false);
+        setCheckoutCouponError(null);
+      } else {
+        setCheckoutCouponError(res.error || 'Invalid coupon code.');
+      }
+    } finally {
+      setIsCheckingCheckoutCoupon(false);
+    }
+  };
+
+  const handleRemoveCheckoutCoupon = () => {
+    setAppliedCheckoutCoupon(null);
+    setCheckoutCouponInput('');
+    setCouponRemovedByUser(true);
+    setCheckoutCouponError(null);
+  };
 
   const validateShippingDetails = (): boolean => {
     const missingFields: string[] = [];
@@ -266,7 +359,7 @@ export const RazorpayModal: React.FC<RazorpayModalProps> = ({
           quantity: item.quantity,
           selectedSize: item.selectedSize
         })),
-        couponCode: couponCode || undefined
+        couponCode: effectiveCouponCode || undefined
       });
 
       if (!orderData.key_id) {
@@ -310,7 +403,8 @@ export const RazorpayModal: React.FC<RazorpayModalProps> = ({
               createdAt: new Date().toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' }),
               items: cartItems,
               subtotal,
-              discount: discountAmount,
+              discount: effectiveDiscountAmount,
+              couponCode: effectiveCouponCode || undefined,
               shippingFee,
               totalAmount,
               currency,
@@ -730,16 +824,68 @@ export const RazorpayModal: React.FC<RazorpayModalProps> = ({
                   ))}
                 </div>
 
+                {/* Promo / Ad Coupon Code Input */}
+                <div className="bg-gray-50 p-3 rounded-xl border border-gray-200 space-y-2 text-xs">
+                  <div className="flex items-center justify-between">
+                    <span className="font-bold text-black flex items-center gap-1.5">
+                      <Tag className="w-3.5 h-3.5" /> Have an Offer / Ad Coupon Code?
+                    </span>
+                    {effectiveCouponCode && (
+                      <button
+                        type="button"
+                        onClick={handleRemoveCheckoutCoupon}
+                        className="text-[11px] text-gray-500 hover:text-black underline cursor-pointer font-semibold"
+                      >
+                        Remove ({effectiveCouponCode})
+                      </button>
+                    )}
+                  </div>
+                  <div className="flex gap-2">
+                    <input
+                      type="text"
+                      value={checkoutCouponInput}
+                      onChange={(e) => {
+                        setCheckoutCouponInput(e.target.value.toUpperCase());
+                        if (checkoutCouponError) setCheckoutCouponError(null);
+                      }}
+                      onKeyDown={(e) => {
+                        if (e.key === 'Enter') {
+                          e.preventDefault();
+                          handleApplyCheckoutCoupon();
+                        }
+                      }}
+                      placeholder="Enter code (e.g. SAFWAN10)"
+                      className="flex-1 px-3 py-2 text-xs bg-white border border-gray-300 rounded-lg text-black font-mono font-bold uppercase focus:outline-none focus:border-black"
+                    />
+                    <button
+                      type="button"
+                      onClick={handleApplyCheckoutCoupon}
+                      disabled={isCheckingCheckoutCoupon}
+                      className="px-4 py-2 bg-black text-white text-xs font-bold uppercase rounded-lg hover:bg-gray-800 transition-colors cursor-pointer disabled:opacity-50"
+                    >
+                      {isCheckingCheckoutCoupon ? '...' : 'Apply'}
+                    </button>
+                  </div>
+                  {effectiveCouponCode && effectiveDiscountAmount > 0 && (
+                    <p className="text-[11px] text-emerald-700 font-semibold">
+                      ✓ Offer active: <strong>{effectiveCouponCode}</strong> {effectiveDiscountLabel ? `(${effectiveDiscountLabel})` : ''} — saving {formatPrice(effectiveDiscountAmount, currency)}
+                    </p>
+                  )}
+                  {checkoutCouponError && (
+                    <p className="text-[11px] text-red-600 font-medium">{checkoutCouponError}</p>
+                  )}
+                </div>
+
                 {/* Total Calculations */}
                 <div className="bg-gray-50 p-3 rounded-xl border border-gray-200 space-y-1 text-xs">
                   <div className="flex justify-between text-gray-600">
                     <span>Subtotal</span>
                     <span>{formatPrice(subtotal, currency)}</span>
                   </div>
-                  {discountAmount > 0 && (
+                  {effectiveDiscountAmount > 0 && (
                     <div className="flex justify-between text-green-700 font-semibold">
-                      <span>Discount (Code: {couponCode || 'PROMO'})</span>
-                      <span>-{formatPrice(discountAmount, currency)}</span>
+                      <span>Discount (Code: {effectiveCouponCode || 'PROMO'})</span>
+                      <span>-{formatPrice(effectiveDiscountAmount, currency)}</span>
                     </div>
                   )}
                   <div className="flex justify-between text-gray-600">

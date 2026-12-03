@@ -13,6 +13,7 @@ import {
   doc, 
   setDoc, 
   getDoc, 
+  getDocFromServer,
   collection, 
   addDoc, 
   query, 
@@ -28,7 +29,7 @@ import {
   arrayRemove,
   writeBatch
 } from 'firebase/firestore';
-import { CustomerInboxMessage, CustomerLead, SiteVisitorStats, Order, Product, FinancialAccount, AccountingTransaction, ExpenseItem, AccountTransfer } from '../types';
+import { CustomerInboxMessage, CustomerLead, SiteVisitorStats, Order, Product, CouponCode, FinancialAccount, AccountingTransaction, ExpenseItem, AccountTransfer } from '../types';
 import { INITIAL_PRODUCTS, resolveProductImage } from '../data/products';
 
 // Import Firebase config auto-generated during setup
@@ -42,6 +43,19 @@ export const googleProvider = new GoogleAuthProvider();
 export const db = firebaseConfig.firestoreDatabaseId
   ? getFirestore(app, firebaseConfig.firestoreDatabaseId)
   : getFirestore(app);
+
+async function testConnection() {
+  try {
+    await getDocFromServer(doc(db, 'test', 'connection'));
+  } catch (error) {
+    if (error instanceof Error && error.message.includes('the client is offline')) {
+      console.error('Please check your Firebase configuration.');
+    }
+  }
+}
+if (typeof window !== 'undefined') {
+  testConnection();
+}
 
 export type { FirebaseUser };
 
@@ -1349,4 +1363,190 @@ export async function recordRefundInAccounting(order: Order, refundAmount: numbe
   }
 }
 
+// ==========================================
+// 4. PROMOTIONAL COUPON CODES (ADMIN + STOREFRONT SYNC)
+// ==========================================
 
+const COUPONS_COL_NAME = 'coupons';
+const COUPONS_CACHE_KEY = 'amrr_promo_coupons';
+
+function normalizeCouponId(raw: string): string {
+  return String(raw || '').trim().toUpperCase().replace(/[^A-Z0-9_-]/g, '').slice(0, 32);
+}
+
+export function subscribeToCoupons(callback: (coupons: CouponCode[]) => void): () => void {
+  try {
+    const colRef = collection(db, COUPONS_COL_NAME);
+    return onSnapshot(colRef, (snapshot) => {
+      const list: CouponCode[] = [];
+      snapshot.forEach((docSnap) => {
+        const data = docSnap.data();
+        const normalizedCode = normalizeCouponId(data.code || docSnap.id);
+        if (!normalizedCode || normalizedCode.length < 2) return;
+        list.push({
+          id: normalizedCode,
+          code: normalizedCode,
+          discountType: data.discountType === 'fixed' ? 'fixed' : 'percentage',
+          discountValue: Number(data.discountValue) || 10,
+          minOrderAmount: typeof data.minOrderAmount === 'number' ? data.minOrderAmount : undefined,
+          maxDiscountAmount: typeof data.maxDiscountAmount === 'number' ? data.maxDiscountAmount : undefined,
+          description: typeof data.description === 'string' ? data.description : undefined,
+          isActive: data.isActive !== false,
+          usageCount: typeof data.usageCount === 'number' ? data.usageCount : 0,
+          createdAt: data.createdAt || new Date().toISOString(),
+          updatedAt: data.updatedAt
+        });
+      });
+
+      list.sort((a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime());
+
+      try {
+        localStorage.setItem(COUPONS_CACHE_KEY, JSON.stringify(list));
+      } catch {}
+
+      callback(list);
+    }, (error) => {
+      console.warn('Firestore coupons subscription warning:', error);
+      try {
+        const raw = localStorage.getItem(COUPONS_CACHE_KEY);
+        if (raw) callback(JSON.parse(raw));
+      } catch {}
+    });
+  } catch (err) {
+    console.error('Error setting up coupons subscription:', err);
+    try {
+      const raw = localStorage.getItem(COUPONS_CACHE_KEY);
+      if (raw) callback(JSON.parse(raw));
+    } catch {}
+    return () => {};
+  }
+}
+
+export async function getCouponFromFirestore(rawCode: string): Promise<CouponCode | null> {
+  const cleanCode = normalizeCouponId(rawCode);
+  if (cleanCode.length < 2) return null;
+
+  try {
+    const docSnap = await getDoc(doc(db, COUPONS_COL_NAME, cleanCode));
+    if (!docSnap.exists()) return null;
+    const data = docSnap.data();
+    return {
+      id: cleanCode,
+      code: cleanCode,
+      discountType: data.discountType === 'fixed' ? 'fixed' : 'percentage',
+      discountValue: Number(data.discountValue) || 10,
+      minOrderAmount: typeof data.minOrderAmount === 'number' ? data.minOrderAmount : undefined,
+      maxDiscountAmount: typeof data.maxDiscountAmount === 'number' ? data.maxDiscountAmount : undefined,
+      description: typeof data.description === 'string' ? data.description : undefined,
+      isActive: data.isActive !== false,
+      usageCount: typeof data.usageCount === 'number' ? data.usageCount : 0,
+      createdAt: data.createdAt || new Date().toISOString(),
+      updatedAt: data.updatedAt
+    };
+  } catch (err) {
+    console.warn('Error looking up coupon code in Firestore:', err);
+    return null;
+  }
+}
+
+export async function saveCouponToFirestore(couponInput: {
+  code: string;
+  discountType: 'percentage' | 'fixed';
+  discountValue: number;
+  minOrderAmount?: number;
+  maxDiscountAmount?: number;
+  description?: string;
+  isActive?: boolean;
+  usageCount?: number;
+  createdAt?: string;
+}): Promise<CouponCode> {
+  const cleanCode = normalizeCouponId(couponInput.code);
+  if (cleanCode.length < 2 || cleanCode.length > 32) {
+    throw new Error('Coupon code must be 2–32 letters, numbers, dashes, or underscores (e.g. SAFWAN10).');
+  }
+
+  const rawValue = Number(couponInput.discountValue);
+  if (!Number.isFinite(rawValue) || rawValue <= 0) {
+    throw new Error('Discount value must be greater than 0.');
+  }
+  if (couponInput.discountType === 'percentage' && rawValue > 95) {
+    throw new Error('Percentage discount cannot exceed 95%.');
+  }
+  if (couponInput.discountType === 'fixed' && rawValue > 50000) {
+    throw new Error('Flat discount cannot exceed ₹50,000.');
+  }
+
+  const nowIso = new Date().toISOString();
+  const payload: CouponCode = {
+    id: cleanCode,
+    code: cleanCode,
+    discountType: couponInput.discountType === 'fixed' ? 'fixed' : 'percentage',
+    discountValue: Math.round(rawValue * 100) / 100,
+    isActive: couponInput.isActive !== false,
+    usageCount: typeof couponInput.usageCount === 'number' && couponInput.usageCount >= 0 ? couponInput.usageCount : 0,
+    createdAt: (couponInput.createdAt || nowIso).slice(0, 64),
+    updatedAt: nowIso.slice(0, 64)
+  };
+
+  if (typeof couponInput.minOrderAmount === 'number' && couponInput.minOrderAmount > 0) {
+    payload.minOrderAmount = Math.min(1000000, Math.round(couponInput.minOrderAmount));
+  }
+  if (typeof couponInput.maxDiscountAmount === 'number' && couponInput.maxDiscountAmount > 0) {
+    payload.maxDiscountAmount = Math.min(1000000, Math.round(couponInput.maxDiscountAmount));
+  }
+  if (couponInput.description && couponInput.description.trim()) {
+    payload.description = couponInput.description.trim().slice(0, 160);
+  }
+
+  try {
+    const couponRef = doc(db, COUPONS_COL_NAME, cleanCode);
+    await setDoc(couponRef, cleanForFirestore(payload), { merge: true });
+    return payload;
+  } catch (err) {
+    handleFirestoreError(err, OperationType.WRITE, `${COUPONS_COL_NAME}/${cleanCode}`);
+  }
+}
+
+export async function toggleCouponStatusInFirestore(codeId: string, isActive: boolean): Promise<void> {
+  const cleanCode = normalizeCouponId(codeId);
+  if (!cleanCode) return;
+
+  try {
+    const couponRef = doc(db, COUPONS_COL_NAME, cleanCode);
+    await updateDoc(couponRef, {
+      isActive: Boolean(isActive),
+      updatedAt: new Date().toISOString().slice(0, 64)
+    });
+  } catch (err) {
+    handleFirestoreError(err, OperationType.UPDATE, `${COUPONS_COL_NAME}/${cleanCode}`);
+  }
+}
+
+export async function deleteCouponFromFirestore(codeId: string): Promise<void> {
+  const cleanCode = normalizeCouponId(codeId);
+  if (!cleanCode) return;
+
+  try {
+    await deleteDoc(doc(db, COUPONS_COL_NAME, cleanCode));
+  } catch (err) {
+    handleFirestoreError(err, OperationType.DELETE, `${COUPONS_COL_NAME}/${cleanCode}`);
+  }
+}
+
+export async function incrementCouponUsageInFirestore(codeId: string): Promise<void> {
+  const cleanCode = normalizeCouponId(codeId);
+  if (!cleanCode) return;
+
+  try {
+    const couponRef = doc(db, COUPONS_COL_NAME, cleanCode);
+    const snap = await getDoc(couponRef);
+    if (snap.exists()) {
+      await updateDoc(couponRef, {
+        usageCount: increment(1),
+        updatedAt: new Date().toISOString().slice(0, 64)
+      });
+    }
+  } catch (err) {
+    console.warn('Non-blocking coupon usage increment note:', err);
+  }
+}

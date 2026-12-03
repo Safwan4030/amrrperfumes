@@ -89,7 +89,7 @@ export const OrderConfirmationModal: React.FC<OrderConfirmationModalProps> = ({
               </tr>
               ${order.discount > 0 ? `
                 <tr>
-                  <td colspan="4" style="text-align: right; color: green;">Discount:</td>
+                  <td colspan="4" style="text-align: right; color: green;">Discount${order.couponCode ? ` (${order.couponCode})` : ''}:</td>
                   <td style="color: green;">-${formatPrice(order.discount, order.currency as any)}</td>
                 </tr>
               ` : ''}

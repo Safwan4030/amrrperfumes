@@ -109,6 +109,21 @@ export interface Order {
   emailConfirmationSent?: boolean;
   emailSentTo?: string;
   emailSentAt?: string;
+  couponCode?: string;
+}
+
+export interface CouponCode {
+  id: string;
+  code: string;
+  discountType: 'percentage' | 'fixed';
+  discountValue: number;
+  minOrderAmount?: number;
+  maxDiscountAmount?: number;
+  description?: string;
+  isActive: boolean;
+  usageCount?: number;
+  createdAt: string;
+  updatedAt?: string;
 }
 
 export interface DelhiveryPincodeResponse {

@@ -35,9 +35,9 @@ import {
   Globe,
   Loader2
 } from 'lucide-react';
-import { Product, Order, DelhiveryScanEvent, CustomerInboxMessage, CustomerLead, SiteVisitorStats } from '../types';
+import { Product, Order, CouponCode, DelhiveryScanEvent, CustomerInboxMessage, CustomerLead, SiteVisitorStats } from '../types';
 import { Currency, formatPrice, formatOrderId } from '../utils/helpers';
-import { PRESET_IMAGES, resolveProductImage } from '../data/products';
+import { resolveProductImage } from '../data/products';
 import { 
   subscribeToMessages, 
   updateMessageStatusInFirestore, 
@@ -47,7 +47,11 @@ import {
   syncExistingOrdersToCustomerLeads,
   saveProductToFirestore,
   saveProductOrderToFirestore,
-  deleteProductFromFirestore
+  deleteProductFromFirestore,
+  subscribeToCoupons,
+  saveCouponToFirestore,
+  toggleCouponStatusInFirestore,
+  deleteCouponFromFirestore
 } from '../lib/firebase';
 import { AdminCustomersTab } from './AdminCustomersTab';
 import { AdminTrafficTab } from './AdminTrafficTab';
@@ -106,7 +110,21 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
   }, [isVerifiedAdminEmail, isOpen]);
 
   // Tab State
-  const [activeTab, setActiveTab] = useState<'orders' | 'inventory' | 'customers' | 'traffic' | 'delhivery-test' | 'inbox'>('orders');
+  const [activeTab, setActiveTab] = useState<'orders' | 'inventory' | 'coupons' | 'customers' | 'traffic' | 'delhivery-test' | 'inbox'>('orders');
+
+  // Promotional Coupons & Ad Offers State
+  const [coupons, setCoupons] = useState<CouponCode[]>([]);
+  const [couponCodeInput, setCouponCodeInput] = useState('');
+  const [couponDiscountType, setCouponDiscountType] = useState<'percentage' | 'fixed'>('percentage');
+  const [couponDiscountValue, setCouponDiscountValue] = useState<number>(10);
+  const [couponMinOrder, setCouponMinOrder] = useState<number>(0);
+  const [couponDescription, setCouponDescription] = useState('');
+  const [couponIsActive, setCouponIsActive] = useState(true);
+  const [editingCouponId, setEditingCouponId] = useState<string | null>(null);
+  const [isSavingCoupon, setIsSavingCoupon] = useState(false);
+  const [couponNotice, setCouponNotice] = useState<{ text: string; type: 'success' | 'error' } | null>(null);
+  const [confirmDeleteCouponId, setConfirmDeleteCouponId] = useState<string | null>(null);
+  const [copiedCouponId, setCopiedCouponId] = useState<string | null>(null);
 
   // Site Visitors Analytics & Customer CRM State
   const [siteStats, setSiteStats] = useState<SiteVisitorStats | null>(null);
@@ -242,6 +260,9 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
       const unsubscribeLeads = subscribeToCustomerLeads((leads) => {
         setCustomerLeads(leads);
       });
+      const unsubscribeCoupons = subscribeToCoupons((liveCoupons) => {
+        setCoupons(liveCoupons);
+      });
 
       // Synchronize all completed orders into persistent Cloud CRM
       if (orders && orders.length > 0) {
@@ -252,6 +273,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
         unsubscribeMessages();
         unsubscribeStats();
         unsubscribeLeads();
+        unsubscribeCoupons();
       };
     }
   }, [isAuthenticated, orders]);
@@ -284,8 +306,8 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
       isPublished: true,
       shortDescription: 'Exquisite artisanal formulation crafted with rare botanical essences.',
       story: 'Distilled with high-concentration French botanicals and warm aged woods, creating an unmistakable trail.',
-      image: PRESET_IMAGES[0]?.url || '',
-      galleryText: PRESET_IMAGES[0]?.url || '',
+      image: '',
+      galleryText: '',
       topNotes: 'Calabrian Bergamot, Pink Pepper',
       heartNotes: 'Taif Rose, White Suede',
       baseNotes: 'Wild Agarwood, Bourbon Vanilla, Amber',
@@ -328,7 +350,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
 
     const initialGallery = Array.isArray(p.gallery) && p.gallery.length > 0
       ? p.gallery
-      : [p.image || PRESET_IMAGES[0]?.url || ''];
+      : (p.image ? [p.image] : []);
 
     setFormState({
       name: p.name,
@@ -348,7 +370,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
       isPublished: p.isPublished !== false,
       shortDescription: p.shortDescription || '',
       story: p.story || '',
-      image: p.image || PRESET_IMAGES[0]?.url || '',
+      image: p.image || '',
       galleryText: initialGallery.join('\n'),
       topNotes: p.notes?.top?.join(', ') || '',
       heartNotes: p.notes?.heart?.join(', ') || '',
@@ -476,10 +498,10 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
         ? formState.galleryText.split(/[\n,]+/).map(s => s.trim()).filter(Boolean)
         : [];
 
-      const effectiveMainImage = formState.image || parsedGallery[0] || existing?.image || PRESET_IMAGES[0]?.url;
+      const effectiveMainImage = formState.image || parsedGallery[0] || existing?.image || '';
       const finalGallery = parsedGallery.length > 0 
-        ? [effectiveMainImage, ...parsedGallery.filter(u => u !== effectiveMainImage)]
-        : (existing?.gallery && existing.gallery.length > 0 ? existing.gallery : [effectiveMainImage]);
+        ? [effectiveMainImage, ...parsedGallery.filter(u => u !== effectiveMainImage)].filter(Boolean)
+        : (existing?.gallery && existing.gallery.length > 0 ? existing.gallery : (effectiveMainImage ? [effectiveMainImage] : []));
 
       const parsedSizes = formState.availableSizesText
         ? formState.availableSizesText.split(/[\n,]+/).map(s => s.trim()).filter(Boolean)
@@ -702,6 +724,105 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
     navigator.clipboard.writeText(text);
     setCopiedAwb(text);
     setTimeout(() => setCopiedAwb(null), 2500);
+  };
+
+  const resetCouponForm = () => {
+    setCouponCodeInput('');
+    setCouponDiscountType('percentage');
+    setCouponDiscountValue(10);
+    setCouponMinOrder(0);
+    setCouponDescription('');
+    setCouponIsActive(true);
+    setEditingCouponId(null);
+  };
+
+  const handleSaveCoupon = async (e: React.FormEvent) => {
+    e.preventDefault();
+    const cleanedCode = couponCodeInput.trim().toUpperCase().replace(/[^A-Z0-9_-]/g, '');
+    if (cleanedCode.length < 2) {
+      setCouponNotice({ text: 'Please enter a valid coupon code (e.g. SAFWAN10).', type: 'error' });
+      return;
+    }
+
+    setIsSavingCoupon(true);
+    setCouponNotice(null);
+    try {
+      const existingCoupon = coupons.find(c => c.id === cleanedCode);
+      await saveCouponToFirestore({
+        code: cleanedCode,
+        discountType: couponDiscountType,
+        discountValue: Number(couponDiscountValue) || 10,
+        minOrderAmount: Number(couponMinOrder) > 0 ? Number(couponMinOrder) : undefined,
+        description: couponDescription.trim() || undefined,
+        isActive: couponIsActive,
+        usageCount: existingCoupon?.usageCount || 0,
+        createdAt: existingCoupon?.createdAt
+      });
+
+      setCouponNotice({
+        text: `Coupon "${cleanedCode}" saved! Customers can now enter ${cleanedCode} at checkout to claim this offer.`,
+        type: 'success'
+      });
+      resetCouponForm();
+    } catch (err: any) {
+      setCouponNotice({
+        text: err?.message || 'Failed to save coupon code.',
+        type: 'error'
+      });
+    } finally {
+      setIsSavingCoupon(false);
+    }
+  };
+
+  const handleEditCoupon = (c: CouponCode) => {
+    setEditingCouponId(c.id);
+    setCouponCodeInput(c.code);
+    setCouponDiscountType(c.discountType);
+    setCouponDiscountValue(c.discountValue);
+    setCouponMinOrder(c.minOrderAmount || 0);
+    setCouponDescription(c.description || '');
+    setCouponIsActive(c.isActive !== false);
+    setCouponNotice(null);
+  };
+
+  const handleToggleCouponStatus = async (c: CouponCode) => {
+    try {
+      await toggleCouponStatusInFirestore(c.id, !c.isActive);
+      setCouponNotice({
+        text: `Coupon "${c.code}" is now ${!c.isActive ? 'ACTIVE for customers' : 'PAUSED'}.`,
+        type: 'success'
+      });
+    } catch (err: any) {
+      setCouponNotice({
+        text: err?.message || 'Could not update coupon status.',
+        type: 'error'
+      });
+    }
+  };
+
+  const handleDeleteCoupon = async (couponId: string) => {
+    try {
+      await deleteCouponFromFirestore(couponId);
+      setConfirmDeleteCouponId(null);
+      if (editingCouponId === couponId) {
+        resetCouponForm();
+      }
+      setCouponNotice({
+        text: `Coupon "${couponId}" deleted.`,
+        type: 'success'
+      });
+    } catch (err: any) {
+      setCouponNotice({
+        text: err?.message || 'Could not delete coupon.',
+        type: 'error'
+      });
+    }
+  };
+
+  const handleCopyCouponText = (id: string, value: string) => {
+    navigator.clipboard.writeText(value);
+    setCopiedCouponId(id);
+    setTimeout(() => setCopiedCouponId(null), 2200);
   };
 
   const handleMarkAllAsRead = async () => {
@@ -1044,6 +1165,15 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                     <Layers className="w-3.5 h-3.5" /> Product Inventory ({products.length})
                   </button>
 
+                  <button
+                    onClick={() => setActiveTab('coupons')}
+                    className={`px-3.5 py-2 rounded-lg text-xs font-bold flex items-center gap-1.5 transition-colors cursor-pointer ${
+                      activeTab === 'coupons' ? 'bg-black text-white' : 'bg-gray-100 text-gray-700 hover:bg-gray-200'
+                    }`}
+                  >
+                    <Tag className="w-3.5 h-3.5" /> Coupons ({coupons.filter(c => c.isActive).length})
+                  </button>
+
                   {/* Customers CRM Tab */}
                   <button
                     onClick={() => setActiveTab('customers')}
@@ -1200,6 +1330,11 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
 
                               <td className="p-3 align-top">
                                 <span className="font-bold text-black block">{formatPrice(ord.totalAmount, currency)}</span>
+                                {ord.couponCode && (
+                                  <span className="inline-block mt-0.5 text-[10px] font-mono font-bold bg-emerald-50 text-emerald-800 border border-emerald-200 px-1.5 py-0.5 rounded">
+                                    Code: {ord.couponCode}
+                                  </span>
+                                )}
                                 <span className="text-[11px] text-gray-600 block">
                                   {ord.items.map(i => `${i.product.name} (${i.selectedSize}) x${i.quantity}`).join(', ')}
                                 </span>
@@ -1776,6 +1911,293 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                 <AdminTrafficTab stats={siteStats} />
               )}
 
+              {/* TAB: PROMOTIONAL COUPONS & AD OFFERS */}
+              {activeTab === 'coupons' && (
+                <div className="space-y-5">
+                  <div className="bg-gray-50 border border-gray-200 rounded-xl p-4 sm:p-5 space-y-4">
+                    <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 border-b border-gray-200 pb-3">
+                      <div>
+                        <h4 className="font-bold text-black text-sm flex items-center gap-2">
+                          <Tag className="w-4 h-4" />
+                          {editingCouponId ? `Edit Coupon Code: ${editingCouponId}` : 'Create Coupon Code for Ads & Checkout Offers'}
+                        </h4>
+                        <p className="text-[11px] text-gray-500 mt-0.5">
+                          Type a coupon code (for example <strong className="text-black font-mono">SAFWAN10</strong>) and save it. Customers who see your ad can enter this code in Shopping Bag or Checkout to claim the offer immediately.
+                        </p>
+                      </div>
+                      {editingCouponId && (
+                        <button
+                          type="button"
+                          onClick={resetCouponForm}
+                          className="text-xs font-bold text-gray-600 hover:text-black underline cursor-pointer self-start"
+                        >
+                          + Create New Code Instead
+                        </button>
+                      )}
+                    </div>
+
+                    {couponNotice && (
+                      <div className={`p-3 rounded-xl border flex items-center justify-between text-xs font-semibold ${
+                        couponNotice.type === 'success'
+                          ? 'bg-emerald-50 text-emerald-900 border-emerald-200'
+                          : 'bg-red-50 text-red-900 border-red-200'
+                      }`}>
+                        <div className="flex items-center gap-2">
+                          {couponNotice.type === 'success' ? (
+                            <CheckCircle2 className="w-4 h-4 text-emerald-600 shrink-0" />
+                          ) : (
+                            <AlertCircle className="w-4 h-4 text-red-600 shrink-0" />
+                          )}
+                          <span>{couponNotice.text}</span>
+                        </div>
+                        <button
+                          type="button"
+                          onClick={() => setCouponNotice(null)}
+                          className="text-gray-400 hover:text-black p-0.5 cursor-pointer"
+                        >
+                          <X className="w-3.5 h-3.5" />
+                        </button>
+                      </div>
+                    )}
+
+                    <form onSubmit={handleSaveCoupon} className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-3 text-xs">
+                      <div>
+                        <label className="block text-[11px] font-bold text-gray-700 mb-1">
+                          Coupon Code *
+                        </label>
+                        <input
+                          type="text"
+                          value={couponCodeInput}
+                          onChange={(e) => setCouponCodeInput(e.target.value.toUpperCase().replace(/[^A-Z0-9_-]/g, '').slice(0, 32))}
+                          placeholder="e.g. SAFWAN10"
+                          disabled={Boolean(editingCouponId)}
+                          className="w-full p-2.5 bg-white border border-gray-300 rounded-lg font-mono font-bold text-black uppercase focus:outline-none focus:border-black disabled:bg-gray-100"
+                          required
+                        />
+                      </div>
+
+                      <div>
+                        <label className="block text-[11px] font-bold text-gray-700 mb-1">
+                          Offer Type *
+                        </label>
+                        <select
+                          value={couponDiscountType}
+                          onChange={(e) => setCouponDiscountType(e.target.value as 'percentage' | 'fixed')}
+                          className="w-full p-2.5 bg-white border border-gray-300 rounded-lg text-black font-semibold focus:outline-none focus:border-black cursor-pointer"
+                        >
+                          <option value="percentage">Percentage Off (%)</option>
+                          <option value="fixed">Flat Discount (₹)</option>
+                        </select>
+                      </div>
+
+                      <div>
+                        <label className="block text-[11px] font-bold text-gray-700 mb-1">
+                          {couponDiscountType === 'percentage' ? 'Discount % *' : 'Discount Amount (₹) *'}
+                        </label>
+                        <input
+                          type="number"
+                          min={1}
+                          max={couponDiscountType === 'percentage' ? 95 : 50000}
+                          value={couponDiscountValue}
+                          onChange={(e) => setCouponDiscountValue(Number(e.target.value))}
+                          className="w-full p-2.5 bg-white border border-gray-300 rounded-lg font-bold text-black focus:outline-none focus:border-black"
+                          required
+                        />
+                      </div>
+
+                      <div>
+                        <label className="block text-[11px] font-bold text-gray-700 mb-1">
+                          Min. Order (₹, Optional)
+                        </label>
+                        <input
+                          type="number"
+                          min={0}
+                          value={couponMinOrder}
+                          onChange={(e) => setCouponMinOrder(Number(e.target.value))}
+                          placeholder="0 = All orders"
+                          className="w-full p-2.5 bg-white border border-gray-300 rounded-lg text-black focus:outline-none focus:border-black"
+                        />
+                      </div>
+
+                      <div>
+                        <label className="block text-[11px] font-bold text-gray-700 mb-1">
+                          Ad / Offer Label (Optional)
+                        </label>
+                        <input
+                          type="text"
+                          maxLength={120}
+                          value={couponDescription}
+                          onChange={(e) => setCouponDescription(e.target.value)}
+                          placeholder="e.g. Instagram Ad 10% Off"
+                          className="w-full p-2.5 bg-white border border-gray-300 rounded-lg text-black focus:outline-none focus:border-black"
+                        />
+                      </div>
+
+                      <div className="sm:col-span-2 lg:col-span-5 flex flex-wrap items-center justify-between gap-3 pt-1">
+                        <label className="inline-flex items-center gap-2 text-xs font-semibold text-gray-700 cursor-pointer">
+                          <input
+                            type="checkbox"
+                            checked={couponIsActive}
+                            onChange={(e) => setCouponIsActive(e.target.checked)}
+                            className="accent-black rounded"
+                          />
+                          <span>Active immediately on customer checkout</span>
+                        </label>
+
+                        <button
+                          type="submit"
+                          disabled={isSavingCoupon || couponCodeInput.trim().length < 2}
+                          className="px-5 py-2.5 bg-black text-white text-xs font-bold uppercase tracking-wider rounded-xl hover:bg-gray-800 transition-all shadow-sm flex items-center gap-2 cursor-pointer disabled:opacity-50"
+                        >
+                          {isSavingCoupon ? (
+                            <>
+                              <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                              Saving Coupon...
+                            </>
+                          ) : (
+                            <>
+                              <Check className="w-3.5 h-3.5" />
+                              {editingCouponId ? 'Update Coupon Code' : 'Save Coupon Code'}
+                            </>
+                          )}
+                        </button>
+                      </div>
+                    </form>
+                  </div>
+
+                  {/* Saved Coupons Table / Cards */}
+                  <div className="border border-gray-200 rounded-xl bg-white overflow-hidden">
+                    <div className="p-3.5 bg-gray-100 border-b border-gray-200 flex items-center justify-between text-xs font-bold text-black">
+                      <span>Saved Store &amp; Ad Coupon Codes ({coupons.length})</span>
+                      <span className="text-[11px] text-gray-500 font-normal">
+                        Synced live to Shopping Bag &amp; Razorpay Checkout
+                      </span>
+                    </div>
+
+                    {coupons.length === 0 ? (
+                      <div className="p-8 text-center space-y-2 text-xs">
+                        <Tag className="w-8 h-8 text-gray-300 mx-auto" />
+                        <p className="font-bold text-gray-800">No custom coupon codes created yet</p>
+                        <p className="text-gray-500 max-w-md mx-auto">
+                          Create your first ad campaign code above (e.g. <strong className="font-mono text-black">SAFWAN10</strong> for 10% off) and click Save Coupon Code.
+                        </p>
+                      </div>
+                    ) : (
+                      <div className="divide-y divide-gray-200">
+                        {coupons.map((c) => {
+                          const shareUrl = `${typeof window !== 'undefined' ? window.location.origin : 'https://www.amrr.in'}/?coupon=${encodeURIComponent(c.code)}`;
+                          return (
+                            <div key={c.id} className="p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3 hover:bg-gray-50 transition-colors text-xs">
+                              <div className="space-y-1">
+                                <div className="flex flex-wrap items-center gap-2">
+                                  <span className="font-mono font-extrabold text-sm bg-black text-white px-2.5 py-1 rounded-lg tracking-wider">
+                                    {c.code}
+                                  </span>
+                                  <span className="font-bold bg-emerald-50 text-emerald-800 border border-emerald-200 px-2 py-0.5 rounded-md">
+                                    {c.discountType === 'fixed'
+                                      ? `₹${c.discountValue.toLocaleString('en-IN')} OFF`
+                                      : `${c.discountValue}% OFF`}
+                                  </span>
+                                  <span className={`px-2 py-0.5 rounded-full text-[10px] font-bold uppercase ${
+                                    c.isActive
+                                      ? 'bg-emerald-100 text-emerald-900'
+                                      : 'bg-gray-200 text-gray-600'
+                                  }`}>
+                                    {c.isActive ? 'Active' : 'Paused'}
+                                  </span>
+                                  {c.minOrderAmount && c.minOrderAmount > 0 && (
+                                    <span className="text-[11px] bg-gray-100 text-gray-700 border border-gray-200 px-2 py-0.5 rounded">
+                                      Min ₹{c.minOrderAmount.toLocaleString('en-IN')}
+                                    </span>
+                                  )}
+                                  <span className="text-[11px] text-gray-500">
+                                    Used <strong>{c.usageCount || 0}</strong> time{(c.usageCount || 0) === 1 ? '' : 's'}
+                                  </span>
+                                </div>
+                                {c.description && (
+                                  <p className="text-[11px] text-gray-600">{c.description}</p>
+                                )}
+                              </div>
+
+                              <div className="flex flex-wrap items-center gap-2">
+                                <button
+                                  type="button"
+                                  onClick={() => handleCopyCouponText(`code_${c.id}`, c.code)}
+                                  className="px-2.5 py-1.5 border border-gray-300 bg-white hover:bg-gray-100 rounded-lg text-[11px] font-semibold flex items-center gap-1 cursor-pointer"
+                                  title="Copy coupon code"
+                                >
+                                  {copiedCouponId === `code_${c.id}` ? <Check className="w-3 h-3 text-emerald-600" /> : <Copy className="w-3 h-3" />}
+                                  {copiedCouponId === `code_${c.id}` ? 'Copied Code' : 'Copy Code'}
+                                </button>
+
+                                <button
+                                  type="button"
+                                  onClick={() => handleCopyCouponText(`link_${c.id}`, shareUrl)}
+                                  className="px-2.5 py-1.5 border border-gray-300 bg-white hover:bg-gray-100 rounded-lg text-[11px] font-semibold flex items-center gap-1 cursor-pointer"
+                                  title={`Copy ad link (${shareUrl})`}
+                                >
+                                  {copiedCouponId === `link_${c.id}` ? <Check className="w-3 h-3 text-emerald-600" /> : <ExternalLink className="w-3 h-3" />}
+                                  {copiedCouponId === `link_${c.id}` ? 'Ad Link Copied' : 'Copy Ad Link'}
+                                </button>
+
+                                <button
+                                  type="button"
+                                  onClick={() => handleToggleCouponStatus(c)}
+                                  className={`px-2.5 py-1.5 rounded-lg text-[11px] font-bold border cursor-pointer transition-colors ${
+                                    c.isActive
+                                      ? 'bg-amber-50 text-amber-800 border-amber-200 hover:bg-amber-100'
+                                      : 'bg-emerald-50 text-emerald-800 border-emerald-200 hover:bg-emerald-100'
+                                  }`}
+                                >
+                                  {c.isActive ? 'Pause' : 'Activate'}
+                                </button>
+
+                                <button
+                                  type="button"
+                                  onClick={() => handleEditCoupon(c)}
+                                  className="p-1.5 border border-gray-300 bg-white hover:bg-gray-100 rounded-lg text-gray-700 cursor-pointer"
+                                  title="Edit coupon"
+                                >
+                                  <Edit className="w-3.5 h-3.5" />
+                                </button>
+
+                                {confirmDeleteCouponId === c.id ? (
+                                  <div className="flex items-center gap-1">
+                                    <button
+                                      type="button"
+                                      onClick={() => handleDeleteCoupon(c.id)}
+                                      className="px-2 py-1 bg-red-600 text-white rounded text-[10px] font-bold cursor-pointer"
+                                    >
+                                      Confirm
+                                    </button>
+                                    <button
+                                      type="button"
+                                      onClick={() => setConfirmDeleteCouponId(null)}
+                                      className="px-2 py-1 bg-gray-200 text-gray-800 rounded text-[10px] font-bold cursor-pointer"
+                                    >
+                                      Cancel
+                                    </button>
+                                  </div>
+                                ) : (
+                                  <button
+                                    type="button"
+                                    onClick={() => setConfirmDeleteCouponId(c.id)}
+                                    className="p-1.5 text-gray-400 hover:text-red-600 hover:bg-red-50 rounded-lg transition-colors cursor-pointer"
+                                    title="Delete coupon"
+                                  >
+                                    <Trash2 className="w-3.5 h-3.5" />
+                                  </button>
+                                )}
+                              </div>
+                            </div>
+                          );
+                        })}
+                      </div>
+                    )}
+                  </div>
+                </div>
+              )}
+
             </div>
           )}
 
@@ -2140,40 +2562,6 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                           className="w-full p-2 bg-white border border-gray-300 rounded-lg text-black text-xs outline-none focus:ring-1 focus:ring-black"
                         />
                       </div>
-                    </div>
-                  </div>
-
-                  {/* AMRR Studio Presets */}
-                  <div className="pt-2 border-t border-gray-200">
-                    <span className="block text-[10px] font-bold text-gray-600 uppercase tracking-wider mb-1.5">
-                      Or Pick From AMRR Studio Bottle Presets:
-                    </span>
-                    <div className="grid grid-cols-4 sm:grid-cols-8 gap-2">
-                      {PRESET_IMAGES.map((preset) => {
-                        const isSelected = formState.image === preset.url;
-                        return (
-                          <button
-                            key={preset.name}
-                            type="button"
-                            onClick={() => setFormState(prev => ({ ...prev, image: preset.url }))}
-                            className={`p-1 rounded-lg border text-center transition-all cursor-pointer ${
-                              isSelected
-                                ? 'border-black ring-2 ring-black bg-white'
-                                : 'border-gray-200 bg-white hover:border-gray-400'
-                            }`}
-                          >
-                            <img
-                              src={preset.url}
-                              alt={preset.name}
-                              referrerPolicy="no-referrer"
-                              className="w-full h-10 object-contain mx-auto"
-                            />
-                            <span className="text-[9px] font-semibold text-gray-700 block truncate mt-0.5">
-                              {preset.name}
-                            </span>
-                          </button>
-                        );
-                      })}
                     </div>
                   </div>
 
