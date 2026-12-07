@@ -69,7 +69,9 @@ export const SearchModal: React.FC<SearchModalProps> = ({
                 No matching fragrances found for "{query}".
               </p>
             ) : (
-              filtered.map((p) => (
+              filtered.map((p) => {
+                const isOutOfStock = p.inStock === false || (typeof p.stockQuantity === 'number' && p.stockQuantity <= 0);
+                return (
                 <div
                   key={p.id}
                   onClick={() => {
@@ -81,7 +83,14 @@ export const SearchModal: React.FC<SearchModalProps> = ({
                   <div className="flex items-center gap-3">
                     <img src={resolveProductImage(p.image, p.id)} alt={p.name} referrerPolicy="no-referrer" className="w-12 h-12 object-contain bg-white rounded p-1 border border-gray-200" />
                     <div>
-                      <h4 className="font-bold text-sm text-black">{p.name}</h4>
+                      <div className="flex items-center gap-2">
+                        <h4 className="font-bold text-sm text-black">{p.name}</h4>
+                        {isOutOfStock && (
+                          <span className="px-2 py-0.5 bg-red-600 text-white text-[9px] font-bold uppercase tracking-wider rounded-full">
+                            OUT OF STOCK
+                          </span>
+                        )}
+                      </div>
                       <p className="text-[11px] text-gray-500">{p.category} • {p.family}</p>
                     </div>
                   </div>
@@ -93,7 +102,8 @@ export const SearchModal: React.FC<SearchModalProps> = ({
                     <span className="block text-[10px] text-gray-500 font-medium">50 ml</span>
                   </div>
                 </div>
-              ))
+                );
+              })
             )}
           </div>
         </motion.div>

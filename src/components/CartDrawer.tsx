@@ -68,6 +68,10 @@ export const CartDrawer: React.FC<CartDrawerProps> = ({
   const discountAmount = evalResult.valid ? evalResult.discountAmount : 0;
   const activeCouponCode = evalResult.valid && appliedCouponObj ? appliedCouponObj.code : '';
   const finalTotal = Math.max(0, subtotal - discountAmount);
+  const hasStockIssue = cartItems.some((item) => {
+    const qtyAvail = typeof item.product.stockQuantity === 'number' ? item.product.stockQuantity : undefined;
+    return item.product.inStock === false || (qtyAvail !== undefined && (qtyAvail <= 0 || item.quantity > qtyAvail));
+  });
 
   const applyCouponCode = async () => {
     const code = normalizeCouponCode(coupon);
@@ -157,23 +161,31 @@ export const CartDrawer: React.FC<CartDrawerProps> = ({
                 </button>
               </div>
             ) : (
-              cartItems.map((item, index) => (
+              cartItems.map((item, index) => {
+                const availQty = typeof item.product.stockQuantity === 'number' ? item.product.stockQuantity : undefined;
+                const itemOutOfStock = item.product.inStock === false || (availQty !== undefined && availQty <= 0);
+                const itemOverLimit = availQty !== undefined && availQty > 0 && item.quantity >= availQty;
+                return (
                 <div 
                   key={`${item.product.id}-${item.selectedSize}-${index}`}
-                  className="bg-white p-3 rounded-xl border border-gray-200 flex gap-3 shadow-sm"
+                  className={`bg-white p-3 rounded-xl border flex gap-3 shadow-sm ${
+                    itemOutOfStock ? 'border-red-300 bg-red-50/40' : 'border-gray-200'
+                  }`}
                 >
                   {/* Thumbnail */}
                   <img 
                     src={item.product.image} 
                     alt={item.product.name} 
                     referrerPolicy="no-referrer"
-                    className="w-20 h-20 object-contain bg-white p-1.5 rounded-lg border border-gray-200 shrink-0"
+                    className={`w-20 h-20 object-contain bg-white p-1.5 rounded-lg border border-gray-200 shrink-0 ${
+                      itemOutOfStock ? 'opacity-60' : ''
+                    }`}
                   />
 
                   {/* Info */}
                   <div className="flex-1 flex flex-col justify-between">
                     <div>
-                      <div className="flex justify-between items-start">
+                      <div className="flex justify-between items-start gap-2">
                         <h4 className="font-bold text-sm text-black">{item.product.name}</h4>
                         <button 
                           onClick={() => onRemoveItem(index)}
@@ -184,6 +196,15 @@ export const CartDrawer: React.FC<CartDrawerProps> = ({
                         </button>
                       </div>
                       <p className="text-xs text-gray-500">{item.selectedSize} Extrait de Parfum</p>
+                      {itemOutOfStock ? (
+                        <span className="inline-block mt-1 px-2 py-0.5 bg-red-600 text-white text-[9px] font-bold uppercase tracking-wider rounded-full">
+                          OUT OF STOCK — Remove to continue
+                        </span>
+                      ) : availQty !== undefined && item.quantity > availQty ? (
+                        <span className="inline-block mt-1 px-2 py-0.5 bg-amber-100 text-amber-900 text-[10px] font-bold rounded">
+                          Only {availQty} left in stock
+                        </span>
+                      ) : null}
                     </div>
 
                     <div className="flex justify-between items-center mt-2">
@@ -197,8 +218,13 @@ export const CartDrawer: React.FC<CartDrawerProps> = ({
                         </button>
                         <span className="px-2 text-xs font-bold text-black">{item.quantity}</span>
                         <button
+                          disabled={itemOutOfStock || itemOverLimit}
                           onClick={() => onUpdateQuantity(index, item.quantity + 1)}
-                          className="p-1 hover:bg-gray-200 rounded-r-lg transition-colors cursor-pointer"
+                          className={`p-1 rounded-r-lg transition-colors ${
+                            itemOutOfStock || itemOverLimit
+                              ? 'opacity-40 cursor-not-allowed'
+                              : 'hover:bg-gray-200 cursor-pointer'
+                          }`}
                         >
                           <Plus className="w-3.5 h-3.5" />
                         </button>
@@ -211,7 +237,8 @@ export const CartDrawer: React.FC<CartDrawerProps> = ({
                     </div>
                   </div>
                 </div>
-              ))
+                );
+              })
             )}
           </div>
 
@@ -290,15 +317,26 @@ export const CartDrawer: React.FC<CartDrawerProps> = ({
               </div>
 
               {/* Checkout CTA */}
+              {hasStockIssue && (
+                <p className="text-[11px] text-red-600 font-semibold text-center">
+                  Remove out-of-stock items or reduce quantity to available stock before proceeding.
+                </p>
+              )}
               <button
+                disabled={hasStockIssue}
                 onClick={() => {
+                  if (hasStockIssue) return;
                   onCheckout(discountAmount, activeCouponCode || '');
                   onClose();
                 }}
-                className="w-full py-3.5 bg-black text-white font-bold text-xs uppercase tracking-wider rounded-xl hover:bg-gray-800 transition-all shadow-md flex items-center justify-center gap-2 cursor-pointer"
+                className={`w-full py-3.5 font-bold text-xs uppercase tracking-wider rounded-xl transition-all shadow-md flex items-center justify-center gap-2 ${
+                  hasStockIssue
+                    ? 'bg-gray-300 text-gray-500 cursor-not-allowed shadow-none'
+                    : 'bg-black text-white hover:bg-gray-800 cursor-pointer'
+                }`}
               >
-                <span>Proceed to Pay</span>
-                <ArrowRight className="w-4 h-4" />
+                <span>{hasStockIssue ? 'Out of Stock Item in Bag' : 'Proceed to Pay'}</span>
+                {!hasStockIssue && <ArrowRight className="w-4 h-4" />}
               </button>
 
               {!currentUser ? (

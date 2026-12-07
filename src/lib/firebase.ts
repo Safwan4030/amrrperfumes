@@ -27,10 +27,12 @@ import {
   increment,
   arrayUnion,
   arrayRemove,
-  writeBatch
+  writeBatch,
+  runTransaction
 } from 'firebase/firestore';
 import { CustomerInboxMessage, CustomerLead, SiteVisitorStats, Order, Product, CouponCode, FinancialAccount, AccountingTransaction, ExpenseItem, AccountTransfer } from '../types';
 import { INITIAL_PRODUCTS, resolveProductImage } from '../data/products';
+import { compressImageDataUrl, isValidImageEntry, getUtf8ByteLength } from '../utils/imageUtils';
 
 // Import Firebase config auto-generated during setup
 import firebaseConfig from '../../firebase-applet-config.json';
@@ -859,7 +861,9 @@ export function normalizeFirestoreProduct(id: string, data: any): Product {
   const resolvedImg = resolveProductImage(rawImage, id);
 
   const rawGallery = Array.isArray(data.gallery) && data.gallery.length > 0
-    ? data.gallery.map((g: string) => resolveProductImage(g, id))
+    ? data.gallery
+        .filter((g: unknown): g is string => typeof g === 'string' && isValidImageEntry(g))
+        .map((g: string) => resolveProductImage(g, id))
     : [resolvedImg];
 
   return {
@@ -880,7 +884,12 @@ export function normalizeFirestoreProduct(id: string, data: any): Product {
     rating: typeof data.rating === 'number' ? data.rating : 5.0,
     reviewCount: typeof data.reviewCount === 'number' ? data.reviewCount : 12,
     inStock: data.inStock !== false && (data.stockQuantity === undefined || Number(data.stockQuantity) > 0),
-    stockQuantity: typeof data.stockQuantity === 'number' ? data.stockQuantity : 15,
+    stockQuantity:
+      typeof data.stockQuantity === 'number' && !Number.isNaN(data.stockQuantity)
+        ? Math.max(0, data.stockQuantity)
+        : data.stockQuantity !== undefined && !Number.isNaN(Number(data.stockQuantity))
+          ? Math.max(0, Number(data.stockQuantity))
+          : 15,
     isPublished: data.isPublished !== false, // default true unless explicitly unpublished
     isBestSeller: Boolean(data.isBestSeller),
     isSignatureScent: isProductSignatureScent({
@@ -1253,13 +1262,15 @@ export async function saveProductOrderToFirestore(orderedProducts: Product[]): P
     const batch = writeBatch(db);
     normalizedOrder.forEach((product, index) => {
       const prodRef = doc(db, PRODUCTS_COL_NAME, product.id);
-      const payload = cleanForFirestore({
-        ...product,
-        displayOrder: index,
-        isDeleted: false,
-        updatedAt: nowIso
-      });
-      batch.set(prodRef, payload, { merge: true });
+      batch.set(
+        prodRef,
+        {
+          displayOrder: index,
+          isDeleted: false,
+          updatedAt: nowIso
+        },
+        { merge: true }
+      );
     });
     await batch.commit();
   } catch (err) {
@@ -1267,30 +1278,104 @@ export async function saveProductOrderToFirestore(orderedProducts: Product[]): P
   }
 }
 
+async function prepareProductForFirestore(product: Product): Promise<Record<string, any>> {
+  const nowIso = new Date().toISOString();
+
+  // 1. Compress main image if it is a large base64 Data URL
+  let safeImage = typeof product.image === 'string' ? product.image.trim() : '';
+  if (safeImage.startsWith('data:image/')) {
+    safeImage = await compressImageDataUrl(safeImage, {
+      maxDim: 850,
+      initialQuality: 0.78,
+      maxLengthChars: 220_000
+    });
+  }
+
+  // 2. Clean gallery: remove broken comma-split fragments, duplicates, and duplicate base64 main image
+  const rawGallery = Array.isArray(product.gallery) ? product.gallery : [];
+  const dedupedGallery: string[] = [];
+  for (const item of rawGallery) {
+    if (typeof item !== 'string') continue;
+    const trimmed = item.trim();
+    if (!isValidImageEntry(trimmed)) continue;
+    if (trimmed === safeImage && safeImage.startsWith('data:image/')) continue;
+    if (trimmed === (product.image || '').trim() && trimmed.startsWith('data:image/')) continue;
+    if (dedupedGallery.includes(trimmed)) continue;
+
+    if (trimmed.startsWith('data:image/')) {
+      const compressedItem = await compressImageDataUrl(trimmed, {
+        maxDim: 680,
+        initialQuality: 0.7,
+        maxLengthChars: 140_000
+      });
+      if (!dedupedGallery.includes(compressedItem) && compressedItem !== safeImage) {
+        dedupedGallery.push(compressedItem);
+      }
+    } else {
+      dedupedGallery.push(trimmed);
+    }
+
+    if (dedupedGallery.length >= 4) break;
+  }
+
+  let payload = cleanForFirestore({
+    ...product,
+    image: safeImage,
+    gallery: dedupedGallery,
+    isDeleted: false,
+    updatedAt: nowIso
+  }) as Record<string, any>;
+
+  // 3. Enforce Firestore 1 MiB (1,048,576 bytes) document limit with safe 760 KB ceiling
+  const SAFE_BYTE_LIMIT = 760_000;
+  if (getUtf8ByteLength(payload) > SAFE_BYTE_LIMIT) {
+    const compactGallery = dedupedGallery.filter((g) => !g.startsWith('data:image/'));
+    payload = cleanForFirestore({
+      ...payload,
+      gallery: compactGallery
+    }) as Record<string, any>;
+  }
+
+  if (getUtf8ByteLength(payload) > SAFE_BYTE_LIMIT && safeImage.startsWith('data:image/')) {
+    safeImage = await compressImageDataUrl(safeImage, {
+      maxDim: 560,
+      initialQuality: 0.55,
+      maxLengthChars: 140_000
+    });
+    payload = cleanForFirestore({
+      ...payload,
+      image: safeImage
+    }) as Record<string, any>;
+  }
+
+  return payload;
+}
+
 // Save or Update Product in Firestore (Cloud-backed single source of truth)
 export async function saveProductToFirestore(product: Product): Promise<void> {
   // If product was previously marked deleted, unmark it locally and in cloud
   unmarkProductDeleted(product.id);
+
+  const cleanedPayload = await prepareProductForFirestore(product);
+  const finalProductForCache = {
+    ...product,
+    ...cleanedPayload
+  } as Product;
 
   // Update local cache immediately for instant UI responsiveness
   try {
     const raw = localStorage.getItem('amrr_catalog_products');
     const list: Product[] = raw ? JSON.parse(raw) : [];
     const idx = list.findIndex(p => p.id === product.id);
-    if (idx >= 0) list[idx] = product;
-    else list.unshift(product);
+    if (idx >= 0) list[idx] = finalProductForCache;
+    else list.unshift(finalProductForCache);
     localStorage.setItem('amrr_catalog_products', JSON.stringify(list));
   } catch {}
 
-  // Save to Firestore with clean payload (no undefined values)
+  // Replace Firestore product document cleanly (wipes any legacy oversized gallery bloat)
   try {
     const prodRef = doc(db, PRODUCTS_COL_NAME, product.id);
-    const cleanedPayload = cleanForFirestore({
-      ...product,
-      isDeleted: false,
-      updatedAt: new Date().toISOString()
-    });
-    await setDoc(prodRef, cleanedPayload, { merge: true });
+    await setDoc(prodRef, cleanedPayload);
 
     // Remove from deleted registry if it was previously deleted
     try {
@@ -1305,6 +1390,101 @@ export async function saveProductToFirestore(product: Product): Promise<void> {
   } catch (err) {
     console.error('Error saving product to Firestore:', err);
     throw err;
+  }
+}
+
+// Atomically decrement product stockQuantity in Firestore when an order is placed
+// Automatically marks inStock: false when stock hits 0
+export async function decrementProductStockForOrder(items: Order['items']): Promise<void> {
+  if (!Array.isArray(items) || items.length === 0) return;
+
+  const qtyByProductId: Record<string, number> = {};
+  for (const item of items) {
+    const pid = item?.product?.id;
+    const qty = Math.max(1, Number(item?.quantity) || 1);
+    if (pid) {
+      qtyByProductId[pid] = (qtyByProductId[pid] || 0) + qty;
+    }
+  }
+
+  const productEntries = Object.entries(qtyByProductId);
+  if (productEntries.length === 0) return;
+
+  const nowIso = new Date().toISOString();
+  const updatedStockMap: Record<string, { stockQuantity: number; inStock: boolean }> = {};
+
+  for (const [productId, orderedQty] of productEntries) {
+    try {
+      const prodRef = doc(db, PRODUCTS_COL_NAME, productId);
+      const result = await runTransaction(db, async (transaction) => {
+        const snap = await transaction.get(prodRef);
+        if (!snap.exists()) {
+          const fallbackProd = INITIAL_PRODUCTS.find((p) => p.id === productId);
+          const baseStock = typeof fallbackProd?.stockQuantity === 'number' ? fallbackProd.stockQuantity : 15;
+          const nextQty = Math.max(0, baseStock - orderedQty);
+          const nextInStock = nextQty > 0;
+          if (fallbackProd) {
+            const payload = cleanForFirestore({
+              ...fallbackProd,
+              stockQuantity: nextQty,
+              inStock: nextInStock,
+              isDeleted: false,
+              updatedAt: nowIso
+            });
+            transaction.set(prodRef, payload, { merge: true });
+          }
+          return { stockQuantity: nextQty, inStock: nextInStock };
+        }
+
+        const data = snap.data();
+        const rawStock = data?.stockQuantity;
+        const currentStock =
+          typeof rawStock === 'number' && !Number.isNaN(rawStock)
+            ? rawStock
+            : rawStock !== undefined && !Number.isNaN(Number(rawStock))
+              ? Number(rawStock)
+              : 15;
+        const nextQty = Math.max(0, currentStock - orderedQty);
+        const nextInStock = nextQty > 0;
+
+        transaction.set(
+          prodRef,
+          {
+            stockQuantity: nextQty,
+            inStock: nextInStock,
+            updatedAt: nowIso
+          },
+          { merge: true }
+        );
+
+        return { stockQuantity: nextQty, inStock: nextInStock };
+      });
+
+      updatedStockMap[productId] = result;
+    } catch (err) {
+      console.error(`Failed to decrement stock in Firestore for product ${productId}:`, err);
+    }
+  }
+
+  // Keep local catalog cache synchronized
+  if (Object.keys(updatedStockMap).length > 0) {
+    try {
+      const raw = localStorage.getItem('amrr_catalog_products');
+      if (raw) {
+        const list: Product[] = JSON.parse(raw);
+        const updatedList = list.map((p) =>
+          updatedStockMap[p.id]
+            ? {
+                ...p,
+                stockQuantity: updatedStockMap[p.id].stockQuantity,
+                inStock: updatedStockMap[p.id].inStock,
+                updatedAt: nowIso
+              }
+            : p
+        );
+        localStorage.setItem('amrr_catalog_products', JSON.stringify(updatedList));
+      }
+    } catch {}
   }
 }
 

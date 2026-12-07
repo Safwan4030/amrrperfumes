@@ -37,6 +37,7 @@ import {
   recordProductDeleted,
   subscribeToCoupons,
   incrementCouponUsageInFirestore,
+  decrementProductStockForOrder,
   isProductSignatureScent
 } from './lib/firebase';
 import { calculateCouponDiscount, findCouponInList, normalizeCouponCode } from './utils/coupons';
@@ -352,6 +353,10 @@ export default function App() {
 
   // Add to Cart
   const handleAddToCart = (product: Product, selectedSize: BottleSize, quantity: number) => {
+    const maxStock = typeof product.stockQuantity === 'number' ? product.stockQuantity : undefined;
+    if (product.inStock === false || (maxStock !== undefined && maxStock <= 0)) {
+      return;
+    }
     const unitPrice = product.price50ml;
 
     setCartItems((prev) => {
@@ -361,10 +366,12 @@ export default function App() {
 
       if (existingIdx > -1) {
         const updated = [...prev];
-        updated[existingIdx].quantity += quantity;
+        const nextQty = updated[existingIdx].quantity + quantity;
+        updated[existingIdx].quantity = maxStock !== undefined ? Math.min(maxStock, nextQty) : nextQty;
         return updated;
       } else {
-        return [...prev, { product, selectedSize, quantity, unitPrice }];
+        const initialQty = maxStock !== undefined ? Math.min(maxStock, Math.max(1, quantity)) : Math.max(1, quantity);
+        return [...prev, { product, selectedSize, quantity: initialQty, unitPrice }];
       }
     });
 
@@ -373,8 +380,13 @@ export default function App() {
 
   // Fast "Buy Now"
   const handleBuyNow = (product: Product, selectedSize: BottleSize, quantity: number) => {
+    const maxStock = typeof product.stockQuantity === 'number' ? product.stockQuantity : undefined;
+    if (product.inStock === false || (maxStock !== undefined && maxStock <= 0)) {
+      return;
+    }
+    const safeQty = maxStock !== undefined ? Math.min(maxStock, Math.max(1, quantity)) : Math.max(1, quantity);
     const unitPrice = product.price50ml;
-    const subtotal = unitPrice * quantity;
+    const subtotal = unitPrice * safeQty;
     let initialDisc = 0;
     let initialCode = '';
     if (adPromoCode) {
@@ -386,7 +398,7 @@ export default function App() {
       }
     }
 
-    setCartItems([{ product, selectedSize, quantity, unitPrice }]);
+    setCartItems([{ product, selectedSize, quantity: safeQty, unitPrice }]);
     setCheckoutDiscount(initialDisc);
     setCheckoutCoupon(initialCode);
     setShowRazorpay(true);
@@ -397,6 +409,12 @@ export default function App() {
     if (newQty < 1) return;
     setCartItems((prev) => {
       const updated = [...prev];
+      const item = updated[index];
+      if (!item) return prev;
+      const maxStock = typeof item.product.stockQuantity === 'number' ? item.product.stockQuantity : undefined;
+      if (maxStock !== undefined && maxStock > 0 && newQty > maxStock) {
+        return prev;
+      }
       updated[index].quantity = newQty;
       return updated;
     });
@@ -430,6 +448,32 @@ export default function App() {
     saveOrderToFirestore(newOrder).catch((err) => {
       console.error('Failed to persist order to Firestore:', err);
     });
+
+    // Immediately decrease product stock count in state & Firestore (and set Out of Stock at 0)
+    setProducts((prev) => {
+      const updated = prev.map((p) => {
+        const orderedQty = (newOrder.items || [])
+          .filter((item) => item.product?.id === p.id)
+          .reduce((sum, item) => sum + (Number(item.quantity) || 1), 0);
+        if (orderedQty <= 0) return p;
+        const currentQty = typeof p.stockQuantity === 'number' ? p.stockQuantity : 15;
+        const nextQty = Math.max(0, currentQty - orderedQty);
+        return {
+          ...p,
+          stockQuantity: nextQty,
+          inStock: nextQty > 0
+        };
+      });
+      try {
+        localStorage.setItem('amrr_catalog_products', JSON.stringify(updated));
+      } catch {}
+      return updated;
+    });
+
+    decrementProductStockForOrder(newOrder.items).catch((err) => {
+      console.error('Failed to decrement product stock in Firestore:', err);
+    });
+
     if (newOrder.couponCode) {
       incrementCouponUsageInFirestore(newOrder.couponCode).catch(() => {});
     }
@@ -492,6 +536,7 @@ export default function App() {
           liveProduct.price50ml !== item.unitPrice ||
           liveProduct.name !== item.product.name ||
           liveProduct.inStock !== item.product.inStock ||
+          liveProduct.stockQuantity !== item.product.stockQuantity ||
           liveProduct.image !== item.product.image
         ) {
           changed = true;

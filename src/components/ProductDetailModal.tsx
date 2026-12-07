@@ -55,9 +55,16 @@ export const ProductDetailModal: React.FC<ProductDetailModalProps> = ({
         >
           {/* Header Bar */}
           <div className="bg-white border-b border-gray-200 px-6 py-4 flex items-center justify-between">
-            <div className="inline-flex items-center gap-2 px-3 py-1 rounded-full bg-gray-100 text-gray-800 text-[11px] tracking-wider uppercase font-bold border border-gray-200">
-              <Sparkles className="w-3.5 h-3.5 text-amber-600" />
-              <span>{product.category}</span>
+            <div className="flex items-center gap-2">
+              <div className="inline-flex items-center gap-2 px-3 py-1 rounded-full bg-gray-100 text-gray-800 text-[11px] tracking-wider uppercase font-bold border border-gray-200">
+                <Sparkles className="w-3.5 h-3.5 text-amber-600" />
+                <span>{product.category}</span>
+              </div>
+              {!isAvailable && (
+                <span className="px-3 py-1 rounded-full bg-red-600 text-white text-[11px] font-bold uppercase tracking-wider">
+                  OUT OF STOCK
+                </span>
+              )}
             </div>
             
             <button
@@ -158,6 +165,11 @@ export const ProductDetailModal: React.FC<ProductDetailModalProps> = ({
 
               {/* CTAs Footer */}
               <div className="pt-3 border-t border-gray-200 space-y-2">
+                {!isAvailable && (
+                  <div className="p-2.5 rounded-xl bg-red-50 border border-red-200 text-red-700 text-xs font-bold uppercase tracking-wider text-center">
+                    OUT OF STOCK — Currently Unavailable
+                  </div>
+                )}
                 <div className="grid grid-cols-2 gap-3">
                   <button
                     disabled={!isAvailable}
@@ -166,14 +178,14 @@ export const ProductDetailModal: React.FC<ProductDetailModalProps> = ({
                       onAddToCart(product, selectedSize, quantity);
                       onClose();
                     }}
-                    className={`py-3 px-4 rounded-xl border border-black font-bold text-xs uppercase tracking-wider transition-all flex items-center justify-center gap-2 cursor-pointer ${
+                    className={`py-3 px-4 rounded-xl border border-black font-bold text-xs uppercase tracking-wider transition-all flex items-center justify-center gap-2 ${
                       isAvailable
-                        ? 'text-black hover:bg-black hover:text-white'
+                        ? 'text-black hover:bg-black hover:text-white cursor-pointer'
                         : 'text-gray-400 border-gray-300 bg-gray-100 cursor-not-allowed'
                     }`}
                   >
                     <ShoppingBag className="w-4 h-4" />
-                    {isAvailable ? 'Add To Cart' : 'Sold Out'}
+                    {isAvailable ? 'Add To Cart' : 'OUT OF STOCK'}
                   </button>
 
                   <button
@@ -183,14 +195,14 @@ export const ProductDetailModal: React.FC<ProductDetailModalProps> = ({
                       onBuyNow(product, selectedSize, quantity);
                       onClose();
                     }}
-                    className={`py-3 px-4 rounded-xl font-bold text-xs uppercase tracking-wider transition-all shadow-md flex items-center justify-center gap-2 cursor-pointer ${
+                    className={`py-3 px-4 rounded-xl font-bold text-xs uppercase tracking-wider transition-all shadow-md flex items-center justify-center gap-2 ${
                       isAvailable
-                        ? 'bg-black text-white hover:bg-gray-800'
+                        ? 'bg-black text-white hover:bg-gray-800 cursor-pointer'
                         : 'bg-gray-300 text-gray-500 cursor-not-allowed shadow-none'
                     }`}
                   >
                     <Zap className="w-4 h-4 fill-current" />
-                    {isAvailable ? 'Buy Now' : 'Out of Stock'}
+                    {isAvailable ? 'Buy Now' : 'OUT OF STOCK'}
                   </button>
                 </div>
               </div>

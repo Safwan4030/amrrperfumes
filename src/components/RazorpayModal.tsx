@@ -340,6 +340,16 @@ export const RazorpayModal: React.FC<RazorpayModalProps> = ({
       return;
     }
 
+    const outOfStockItem = cartItems.find((item) => {
+      const avail = typeof item.product.stockQuantity === 'number' ? item.product.stockQuantity : undefined;
+      return item.product.inStock === false || (avail !== undefined && (avail <= 0 || item.quantity > avail));
+    });
+
+    if (outOfStockItem) {
+      setErrorMessage(`"${outOfStockItem.product.name}" is out of stock or exceeds available inventory.`);
+      return;
+    }
+
     setIsProcessing(true);
     setErrorMessage(null);
 

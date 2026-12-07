@@ -24,6 +24,7 @@ export const ProductCard: React.FC<ProductCardProps> = ({
   const currentPrice = product.price50ml;
   const originalPrice = product.originalPrice50ml && product.originalPrice50ml > 0 ? product.originalPrice50ml : 0;
   const hasDiscount = originalPrice > currentPrice;
+  const isOutOfStock = product.inStock === false || (typeof product.stockQuantity === 'number' && product.stockQuantity <= 0);
 
   return (
     <motion.div 
@@ -59,18 +60,20 @@ export const ProductCard: React.FC<ProductCardProps> = ({
           src={resolveProductImage(product.image, product.id)} 
           alt={product.name} 
           referrerPolicy="no-referrer"
-          className="w-full h-full object-contain mix-blend-multiply transition-transform duration-500 ease-out group-hover:scale-105"
+          className={`w-full h-full object-contain mix-blend-multiply transition-transform duration-500 ease-out ${
+            isOutOfStock ? 'opacity-60' : 'group-hover:scale-105'
+          }`}
         />
 
-        {/* Bottom-Left Pill Badge: "Sale" */}
+        {/* Bottom-Left Pill Badge: "Sale" or "OUT OF STOCK" */}
         <div className="absolute bottom-2.5 left-2.5 sm:bottom-3 sm:left-3 z-10">
-          {product.inStock ? (
+          {!isOutOfStock ? (
             <span className="bg-[#111111] text-white text-[10px] sm:text-xs font-semibold px-2.5 sm:px-3 py-0.5 sm:py-1 rounded-full shadow-sm tracking-wide">
               Sale
             </span>
           ) : (
-            <span className="bg-gray-700 text-white text-[10px] sm:text-xs font-semibold px-2.5 sm:px-3 py-0.5 sm:py-1 rounded-full shadow-sm tracking-wide">
-              Sold out
+            <span className="bg-red-600 text-white text-[10px] sm:text-xs font-bold px-2.5 sm:px-3 py-0.5 sm:py-1 rounded-full shadow-sm tracking-wider uppercase">
+              OUT OF STOCK
             </span>
           )}
         </div>
@@ -100,13 +103,17 @@ export const ProductCard: React.FC<ProductCardProps> = ({
           </div>
         </div>
 
-        {/* Full-width Outline "Choose options" button */}
+        {/* Full-width Outline "Choose options" or "OUT OF STOCK" button */}
         <div className="pt-2">
           <button
             onClick={() => onQuickView(product)}
-            className="w-full py-2 sm:py-2.5 px-2 sm:px-3 border border-black bg-white text-black hover:bg-black hover:text-white transition-colors text-xs sm:text-sm font-medium text-center rounded-none cursor-pointer flex items-center justify-center whitespace-nowrap"
+            className={`w-full py-2 sm:py-2.5 px-2 sm:px-3 border transition-colors text-xs sm:text-sm text-center rounded-none cursor-pointer flex items-center justify-center whitespace-nowrap ${
+              isOutOfStock
+                ? 'border-red-200 bg-red-50 text-red-700 font-bold uppercase tracking-wider'
+                : 'border-black bg-white text-black hover:bg-black hover:text-white font-medium'
+            }`}
           >
-            Choose options
+            {isOutOfStock ? 'OUT OF STOCK' : 'Choose options'}
           </button>
         </div>
 

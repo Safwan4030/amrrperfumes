@@ -33,7 +33,8 @@ import {
   Eye,
   Users,
   Globe,
-  Loader2
+  Loader2,
+  Printer
 } from 'lucide-react';
 import { Product, Order, CouponCode, DelhiveryScanEvent, CustomerInboxMessage, CustomerLead, SiteVisitorStats } from '../types';
 import { Currency, formatPrice, formatOrderId } from '../utils/helpers';
@@ -57,6 +58,8 @@ import {
 import { AdminCustomersTab } from './AdminCustomersTab';
 import { AdminTrafficTab } from './AdminTrafficTab';
 import { SortableProductRow } from './SortableProductRow';
+import { ShippingLabelModal } from './ShippingLabelModal';
+import { compressImageFileToDataUrl, isValidImageEntry } from '../utils/imageUtils';
 import { 
   createDelhiveryShipment, 
   trackDelhiveryShipment, 
@@ -215,6 +218,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
 
   // Live Tracking Modal State
   const [trackingOrder, setTrackingOrder] = useState<Order | null>(null);
+  const [shippingLabelOrders, setShippingLabelOrders] = useState<Order[] | null>(null);
   const [isLoadingTracking, setIsLoadingTracking] = useState(false);
   const [trackingDetails, setTrackingDetails] = useState<{
     awbNumber?: string;
@@ -352,8 +356,8 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
     const isStandardFamily = standardFamilies.includes(currentFamily);
 
     const initialGallery = Array.isArray(p.gallery) && p.gallery.length > 0
-      ? p.gallery
-      : (p.image ? [p.image] : []);
+      ? p.gallery.filter((g) => isValidImageEntry(g) && g !== p.image)
+      : [];
 
     setFormState({
       name: p.name,
@@ -392,45 +396,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
     setIsProductModalOpen(true);
   };
 
-  // Helper: Resizes and compresses any camera/gallery photo to a web-optimized JPEG under ~120KB
-  // This guarantees it fits comfortably into Firestore document storage and loads instantly
-  const compressImageFile = (file: File, maxDim = 1000, quality = 0.82): Promise<string> => {
-    return new Promise((resolve, reject) => {
-      const reader = new FileReader();
-      reader.onerror = () => reject(new Error('Failed to read image file'));
-      reader.onload = (e) => {
-        const img = new Image();
-        img.onerror = () => reject(new Error('Invalid image format'));
-        img.onload = () => {
-          let { width, height } = img;
-          if (width > maxDim || height > maxDim) {
-            if (width > height) {
-              height = Math.round((height * maxDim) / width);
-              width = maxDim;
-            } else {
-              width = Math.round((width * maxDim) / height);
-              height = maxDim;
-            }
-          }
-          const canvas = document.createElement('canvas');
-          canvas.width = width;
-          canvas.height = height;
-          const ctx = canvas.getContext('2d');
-          if (!ctx) {
-            resolve(e.target?.result as string);
-            return;
-          }
-          ctx.drawImage(img, 0, 0, width, height);
-          const compressed = canvas.toDataURL('image/jpeg', quality);
-          resolve(compressed);
-        };
-        img.src = e.target?.result as string;
-      };
-      reader.readAsDataURL(file);
-    });
-  };
-
-  // Image Upload handler (supports phone camera & file upload with instant auto-compression)
+  // Image Upload handler (supports phone camera & file upload with strict size-bounded compression)
   const handleImageFileUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
     if (!file) return;
@@ -444,17 +410,23 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
     setFormErrorMessage(null);
 
     try {
-      const optimizedBase64 = await compressImageFile(file, 1000, 0.82);
+      const optimizedBase64 = await compressImageFileToDataUrl(file, {
+        maxDim: 850,
+        initialQuality: 0.78,
+        maxLengthChars: 160_000
+      });
       setFormState(prev => {
-        const currentGall = prev.galleryText.split('\n').filter(Boolean);
-        const updatedGall = [optimizedBase64, ...currentGall.filter(u => u !== optimizedBase64)];
+        const cleanedAdditionalGall = prev.galleryText
+          .split(/\r?\n/)
+          .map(s => s.trim())
+          .filter(u => isValidImageEntry(u) && u !== prev.image && u !== optimizedBase64 && !u.startsWith('data:image/'));
         return {
           ...prev,
           image: optimizedBase64,
-          galleryText: updatedGall.join('\n')
+          galleryText: cleanedAdditionalGall.join('\n')
         };
       });
-      setFormSuccessMessage('Photo successfully optimized and loaded! Remember to click "Save Fragrance Changes" below.');
+      setFormSuccessMessage('Photo successfully optimized and loaded! Remember to click "Save Changes" below.');
       setTimeout(() => setFormSuccessMessage(null), 3500);
     } catch (err: any) {
       console.error('Image compression error:', err);
@@ -498,14 +470,18 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
 
       const existing = products.find(p => p.id === productId);
 
+      // Split ONLY on newlines (never commas, because data:image/...;base64,... contains a comma)
       const parsedGallery = formState.galleryText
-        ? formState.galleryText.split(/[\n,]+/).map(s => s.trim()).filter(Boolean)
+        ? formState.galleryText
+            .split(/\r?\n/)
+            .map(s => s.trim())
+            .filter(u => isValidImageEntry(u))
         : [];
 
       const effectiveMainImage = formState.image || parsedGallery[0] || existing?.image || '';
-      const finalGallery = parsedGallery.length > 0 
-        ? [effectiveMainImage, ...parsedGallery.filter(u => u !== effectiveMainImage)].filter(Boolean)
-        : (existing?.gallery && existing.gallery.length > 0 ? existing.gallery : (effectiveMainImage ? [effectiveMainImage] : []));
+      const finalGallery = Array.from(
+        new Set(parsedGallery.filter(u => u && u !== effectiveMainImage))
+      );
 
       const parsedSizes = formState.availableSizesText
         ? formState.availableSizesText.split(/[\n,]+/).map(s => s.trim()).filter(Boolean)
@@ -1295,8 +1271,19 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                         />
                       </label>
                     </div>
-                    <div className="text-gray-500 text-[11px]">
-                      Must match exact case-sensitive name in Delhivery One → Settings → Warehouses
+                    <div className="flex flex-wrap items-center gap-2">
+                      <span className="text-gray-500 text-[11px]">
+                        Must match exact case-sensitive name in Delhivery One → Settings → Warehouses
+                      </span>
+                      {orders.length > 0 && (
+                        <button
+                          onClick={() => setShippingLabelOrders(orders)}
+                          className="px-2.5 py-1 bg-white text-black border border-gray-300 hover:bg-gray-100 text-[11px] font-bold rounded-lg flex items-center gap-1.5 cursor-pointer transition-colors"
+                        >
+                          <Printer className="w-3.5 h-3.5" />
+                          Print All A6 Labels ({orders.length})
+                        </button>
+                      )}
                     </div>
                   </div>
 
@@ -1429,6 +1416,12 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                                     >
                                       <Truck className="w-3 h-3" /> Track Live
                                     </button>
+                                    <button
+                                      onClick={() => setShippingLabelOrders([ord])}
+                                      className="px-2.5 py-1 bg-white text-black border border-gray-300 text-[10px] font-bold rounded hover:bg-gray-100 transition-colors flex items-center gap-1 cursor-pointer"
+                                    >
+                                      <Printer className="w-3 h-3" /> A6 Label
+                                    </button>
                                     <a
                                       href={`https://www.delhivery.com/track/package/${ord.awbNumber}`}
                                       target="_blank"
@@ -1439,21 +1432,29 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                                     </a>
                                   </div>
                                 ) : (
-                                  <button
-                                    onClick={() => handleManualDispatch(ord)}
-                                    disabled={dispatchingOrderId === ord.id}
-                                    className="px-2.5 py-1 bg-black text-white text-[10px] font-bold rounded hover:bg-gray-800 transition-colors flex items-center gap-1 cursor-pointer disabled:opacity-50"
-                                  >
-                                    {dispatchingOrderId === ord.id ? (
-                                      <>
-                                        <RefreshCw className="w-3 h-3 animate-spin" /> Manifesting...
-                                      </>
-                                    ) : (
-                                      <>
-                                        <Send className="w-3 h-3" /> Dispatch via Delhivery
-                                      </>
-                                    )}
-                                  </button>
+                                  <div className="flex flex-col gap-1">
+                                    <button
+                                      onClick={() => handleManualDispatch(ord)}
+                                      disabled={dispatchingOrderId === ord.id}
+                                      className="px-2.5 py-1 bg-black text-white text-[10px] font-bold rounded hover:bg-gray-800 transition-colors flex items-center gap-1 cursor-pointer disabled:opacity-50"
+                                    >
+                                      {dispatchingOrderId === ord.id ? (
+                                        <>
+                                          <RefreshCw className="w-3 h-3 animate-spin" /> Manifesting...
+                                        </>
+                                      ) : (
+                                        <>
+                                          <Send className="w-3 h-3" /> Dispatch via Delhivery
+                                        </>
+                                      )}
+                                    </button>
+                                    <button
+                                      onClick={() => setShippingLabelOrders([ord])}
+                                      className="px-2.5 py-1 bg-white text-black border border-gray-300 text-[10px] font-bold rounded hover:bg-gray-100 transition-colors flex items-center gap-1 cursor-pointer"
+                                    >
+                                      <Printer className="w-3 h-3" /> A6 Label
+                                    </button>
+                                  </div>
                                 )}
                               </td>
                             </tr>
@@ -2579,7 +2580,15 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                           {formState.image && (
                             <button
                               type="button"
-                              onClick={() => setFormState(prev => ({ ...prev, image: '' }))}
+                              onClick={() => setFormState(prev => ({
+                                ...prev,
+                                image: '',
+                                galleryText: prev.galleryText
+                                  .split(/\r?\n/)
+                                  .map(s => s.trim())
+                                  .filter(u => isValidImageEntry(u) && u !== prev.image)
+                                  .join('\n')
+                              }))}
                               className="px-2.5 py-1.5 text-xs text-red-600 hover:bg-red-50 rounded-lg border border-red-200 font-medium transition-colors cursor-pointer"
                             >
                               Clear Photo
@@ -2668,7 +2677,14 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                         type="number"
                         min="0"
                         value={formState.stockQuantity}
-                        onChange={(e) => setFormState(prev => ({ ...prev, stockQuantity: Number(e.target.value) }))}
+                        onChange={(e) => {
+                          const nextQty = Math.max(0, Number(e.target.value) || 0);
+                          setFormState(prev => ({
+                            ...prev,
+                            stockQuantity: nextQty,
+                            inStock: nextQty > 0
+                          }));
+                        }}
                         className="w-full p-2 bg-white border border-gray-300 rounded-lg text-black font-bold outline-none"
                       />
                     </div>
@@ -2992,6 +3008,15 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
               </form>
             </motion.div>
           </div>
+        )}
+
+        {/* A6 SHIPPING LABEL PREVIEW & PRINT MODAL */}
+        {shippingLabelOrders && (
+          <ShippingLabelModal
+            orders={shippingLabelOrders}
+            pickupWarehouse={customPickupLocation.trim() || delhiveryHealth?.pickupLocation || 'amrrparfumes'}
+            onClose={() => setShippingLabelOrders(null)}
+          />
         )}
 
       </div>

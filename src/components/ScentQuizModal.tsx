@@ -130,7 +130,9 @@ export const ScentQuizModal: React.FC<ScentQuizModalProps> = ({
           )}
 
           {/* Step 3: Recommendation Result */}
-          {step === 3 && recommendation && (
+          {step === 3 && recommendation && (() => {
+            const isAvailable = recommendation.inStock !== false && (recommendation.stockQuantity === undefined || recommendation.stockQuantity > 0);
+            return (
             <div className="py-6 space-y-6 text-center">
               <div className="inline-flex items-center gap-1.5 px-3.5 py-1 rounded-full bg-black text-white text-xs font-bold uppercase tracking-widest">
                 <Sparkles className="w-3.5 h-3.5" />
@@ -146,7 +148,14 @@ export const ScentQuizModal: React.FC<ScentQuizModalProps> = ({
                 />
 
                 <div className="space-y-2 flex-1">
-                  <span className="text-[10px] font-bold text-gray-500 uppercase tracking-widest">{recommendation.family}</span>
+                  <div className="flex items-center gap-2 flex-wrap">
+                    <span className="text-[10px] font-bold text-gray-500 uppercase tracking-widest">{recommendation.family}</span>
+                    {!isAvailable && (
+                      <span className="px-2 py-0.5 bg-red-600 text-white text-[9px] font-bold uppercase tracking-wider rounded-full">
+                        OUT OF STOCK
+                      </span>
+                    )}
+                  </div>
                   <h4 className="text-2xl font-bold text-black">{recommendation.name}</h4>
                   <p className="text-xs text-gray-600 leading-relaxed font-normal">{recommendation.shortDescription}</p>
                   <p className="text-base font-extrabold text-black pt-1">{formatPrice(recommendation.price50ml, currency)} <span className="text-xs font-normal text-gray-500">(50ml Extrait de Parfum)</span></p>
@@ -163,29 +172,42 @@ export const ScentQuizModal: React.FC<ScentQuizModalProps> = ({
                 </button>
 
                 <button
+                  disabled={!isAvailable}
                   onClick={() => {
+                    if (!isAvailable) return;
                     onAddToCart(recommendation, '50 ml', 1);
                     onClose();
                   }}
-                  className="flex-1 py-3 px-4 rounded-xl border border-black text-black font-bold text-xs uppercase tracking-wider hover:bg-black hover:text-white flex items-center justify-center gap-2 cursor-pointer transition-colors"
+                  className={`flex-1 py-3 px-4 rounded-xl border font-bold text-xs uppercase tracking-wider flex items-center justify-center gap-2 transition-colors ${
+                    isAvailable
+                      ? 'border-black text-black hover:bg-black hover:text-white cursor-pointer'
+                      : 'border-gray-300 bg-gray-100 text-gray-400 cursor-not-allowed'
+                  }`}
                 >
                   <ShoppingBag className="w-4 h-4" />
-                  Add To Bag
+                  {isAvailable ? 'Add To Bag' : 'OUT OF STOCK'}
                 </button>
 
                 <button
+                  disabled={!isAvailable}
                   onClick={() => {
+                    if (!isAvailable) return;
                     onBuyNow(recommendation, '50 ml', 1);
                     onClose();
                   }}
-                  className="flex-1 py-3 px-4 rounded-xl bg-black text-white font-bold text-xs uppercase tracking-wider hover:bg-gray-800 flex items-center justify-center gap-2 shadow-md cursor-pointer transition-colors"
+                  className={`flex-1 py-3 px-4 rounded-xl font-bold text-xs uppercase tracking-wider flex items-center justify-center gap-2 transition-colors ${
+                    isAvailable
+                      ? 'bg-black text-white hover:bg-gray-800 shadow-md cursor-pointer'
+                      : 'bg-gray-300 text-gray-500 cursor-not-allowed'
+                  }`}
                 >
                   <Zap className="w-4 h-4 fill-current" />
-                  Buy Now
+                  {isAvailable ? 'Buy Now' : 'OUT OF STOCK'}
                 </button>
               </div>
             </div>
-          )}
+            );
+          })()}
         </motion.div>
       </div>
     </AnimatePresence>
