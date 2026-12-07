@@ -20,10 +20,13 @@ export const OrderConfirmationModal: React.FC<OrderConfirmationModalProps> = ({
   if (!isOpen || !order) return null;
 
   const handleDownloadInvoice = () => {
+    const formatInvoiceRs = (amt: number) => `&#8377;${(Number(amt) || 0).toLocaleString('en-IN')}`;
     const invoiceHTML = `
       <!DOCTYPE html>
-      <html>
+      <html lang="en">
       <head>
+        <meta charset="UTF-8" />
+        <meta name="viewport" content="width=device-width, initial-scale=1.0" />
         <title>AMRR Perfumes Tax Invoice - ${formatOrderId(order.id)}</title>
         <style>
           body { font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif; padding: 40px; color: #000; max-width: 800px; margin: auto; }
@@ -74,32 +77,32 @@ export const OrderConfirmationModal: React.FC<OrderConfirmationModalProps> = ({
               </tr>
             </thead>
             <tbody>
-              ${order.items.map(item => `
+              ${(order.items || []).map(item => `
                 <tr>
-                  <td><strong>${item.product.name}</strong> (${item.product.category})</td>
-                  <td>${item.selectedSize}</td>
-                  <td>${item.quantity}</td>
-                  <td>${formatPrice(item.unitPrice, order.currency as any)}</td>
-                  <td>${formatPrice(item.unitPrice * item.quantity, order.currency as any)}</td>
+                  <td><strong>${item.product?.name || 'AMRR Perfume'}</strong> (${item.product?.category || 'Extrait de Parfum'})</td>
+                  <td>${item.selectedSize || '50 ml'}</td>
+                  <td>${item.quantity || 1}</td>
+                  <td>${formatInvoiceRs(item.unitPrice)}</td>
+                  <td>${formatInvoiceRs((Number(item.unitPrice) || 0) * (Number(item.quantity) || 1))}</td>
                 </tr>
               `).join('')}
               <tr>
                 <td colspan="4" style="text-align: right;">Subtotal:</td>
-                <td>${formatPrice(order.subtotal, order.currency as any)}</td>
+                <td>${formatInvoiceRs(order.subtotal ?? order.totalAmount)}</td>
               </tr>
               ${order.discount > 0 ? `
                 <tr>
                   <td colspan="4" style="text-align: right; color: green;">Discount${order.couponCode ? ` (${order.couponCode})` : ''}:</td>
-                  <td style="color: green;">-${formatPrice(order.discount, order.currency as any)}</td>
+                  <td style="color: green;">-${formatInvoiceRs(order.discount)}</td>
                 </tr>
               ` : ''}
               <tr>
                 <td colspan="4" style="text-align: right;">Delivery:</td>
-                <td>${order.shippingFee === 0 ? 'FREE' : formatPrice(order.shippingFee, order.currency as any)}</td>
+                <td>${order.shippingFee === 0 ? 'FREE' : formatInvoiceRs(order.shippingFee)}</td>
               </tr>
               <tr class="total-row">
                 <td colspan="4" style="text-align: right;">Final Total Paid:</td>
-                <td>${formatPrice(order.totalAmount, order.currency as any)}</td>
+                <td>${formatInvoiceRs(order.totalAmount)}</td>
               </tr>
             </tbody>
           </table>
@@ -112,11 +115,16 @@ export const OrderConfirmationModal: React.FC<OrderConfirmationModalProps> = ({
       </html>
     `;
 
-    const blob = new Blob([invoiceHTML], { type: 'text/html' });
+    const blob = new Blob([invoiceHTML], { type: 'text/html;charset=utf-8' });
     const url = URL.createObjectURL(blob);
     const win = window.open(url, '_blank');
     if (win) {
       win.focus();
+    } else {
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = `AMRR-Invoice-${formatOrderId(order.id)}.html`;
+      a.click();
     }
   };
 

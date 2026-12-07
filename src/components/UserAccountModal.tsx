@@ -154,10 +154,13 @@ export const UserAccountModal: React.FC<UserAccountModalProps> = ({
 
 
   const handleDownloadInvoice = (ord: Order) => {
+    const formatInvoiceRs = (amt: number) => `&#8377;${(Number(amt) || 0).toLocaleString('en-IN')}`;
     const invoiceHTML = `
       <!DOCTYPE html>
-      <html>
+      <html lang="en">
         <head>
+          <meta charset="UTF-8" />
+          <meta name="viewport" content="width=device-width, initial-scale=1.0" />
           <title>AMRR Perfumes Tax Invoice - ${formatOrderId(ord.id)}</title>
           <style>
             body { font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif; padding: 40px; color: #111; max-width: 800px; margin: auto; }
@@ -168,6 +171,7 @@ export const UserAccountModal: React.FC<UserAccountModalProps> = ({
             table { width: 100%; border-collapse: collapse; margin-top: 15px; }
             th, td { border: 1px solid #E5E7EB; padding: 12px; text-align: left; font-size: 13px; }
             th { background: #000; color: #fff; text-transform: uppercase; font-size: 11px; }
+            .total-row { font-weight: bold; font-size: 15px; background: #F9FAFB; }
             .total { text-align: right; font-size: 16px; font-weight: bold; margin-top: 20px; }
           </style>
         </head>
@@ -184,11 +188,11 @@ export const UserAccountModal: React.FC<UserAccountModalProps> = ({
           </div>
           <div class="section">
             <h4>Billed & Shipped To:</h4>
-            <p><strong>${ord.shippingDetails.fullName}</strong><br/>
-            ${ord.shippingDetails.address}<br/>
-            ${ord.shippingDetails.city}, ${ord.shippingDetails.state} - ${ord.shippingDetails.pincode}<br/>
-            Phone: ${ord.shippingDetails.phone}<br/>
-            Email: <strong>${ord.shippingDetails.email}</strong></p>
+            <p><strong>${ord.shippingDetails?.fullName || ''}</strong><br/>
+            ${ord.shippingDetails?.address || ''}<br/>
+            ${ord.shippingDetails?.city || ''}, ${ord.shippingDetails?.state || ''} - ${ord.shippingDetails?.pincode || ''}<br/>
+            Phone: ${ord.shippingDetails?.phone || ''}<br/>
+            Email: <strong>${ord.shippingDetails?.email || ''}</strong></p>
           </div>
           <table>
             <thead>
@@ -201,26 +205,49 @@ export const UserAccountModal: React.FC<UserAccountModalProps> = ({
               </tr>
             </thead>
             <tbody>
-              ${ord.items.map(item => `
+              ${(ord.items || []).map(item => `
                 <tr>
-                  <td><strong>${item.product.name}</strong></td>
-                  <td>${item.selectedSize}</td>
-                  <td>${item.quantity}</td>
-                  <td>₹${item.unitPrice.toLocaleString('en-IN')}</td>
-                  <td>₹${(item.unitPrice * item.quantity).toLocaleString('en-IN')}</td>
+                  <td><strong>${item.product?.name || 'AMRR Perfume'}</strong></td>
+                  <td>${item.selectedSize || '50 ml'}</td>
+                  <td>${item.quantity || 1}</td>
+                  <td>${formatInvoiceRs(item.unitPrice)}</td>
+                  <td>${formatInvoiceRs((Number(item.unitPrice) || 0) * (Number(item.quantity) || 1))}</td>
                 </tr>
               `).join('')}
+              <tr>
+                <td colspan="4" style="text-align: right;">Subtotal:</td>
+                <td>${formatInvoiceRs(ord.subtotal ?? ord.totalAmount)}</td>
+              </tr>
+              ${ord.discount > 0 ? `
+                <tr>
+                  <td colspan="4" style="text-align: right; color: green;">Discount${ord.couponCode ? ` (${ord.couponCode})` : ''}:</td>
+                  <td style="color: green;">-${formatInvoiceRs(ord.discount)}</td>
+                </tr>
+              ` : ''}
+              <tr>
+                <td colspan="4" style="text-align: right;">Delivery:</td>
+                <td>${ord.shippingFee === 0 ? 'FREE' : formatInvoiceRs(ord.shippingFee)}</td>
+              </tr>
+              <tr class="total-row">
+                <td colspan="4" style="text-align: right;">Final Total Paid:</td>
+                <td>${formatInvoiceRs(ord.totalAmount)}</td>
+              </tr>
             </tbody>
           </table>
-          <div class="total">Total Paid: ₹${ord.totalAmount.toLocaleString('en-IN')} INR</div>
+          <div class="total">Total Paid: ${formatInvoiceRs(ord.totalAmount)} INR</div>
         </body>
       </html>
     `;
-    const win = window.open('', '_blank');
+    const blob = new Blob([invoiceHTML], { type: 'text/html;charset=utf-8' });
+    const url = URL.createObjectURL(blob);
+    const win = window.open(url, '_blank');
     if (win) {
-      win.document.write(invoiceHTML);
-      win.document.close();
-      win.print();
+      win.focus();
+    } else {
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = `AMRR-Invoice-${formatOrderId(ord.id)}.html`;
+      a.click();
     }
   };
 

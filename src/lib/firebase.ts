@@ -59,34 +59,77 @@ if (typeof window !== 'undefined') {
 
 export type { FirebaseUser };
 
-// Helper to save order to Firestore
+// Helper to save order to Firestore (sanitized for Firestore — never fails on undefined or nested product fields)
 export async function saveOrderToFirestore(order: any) {
+  const nowIso = new Date().toISOString();
+  const normalizedShipping = {
+    ...(order.shippingDetails || {}),
+    email: typeof order.shippingDetails?.email === 'string'
+      ? order.shippingDetails.email.trim().toLowerCase()
+      : ''
+  };
+
+  const sanitizedItems = Array.isArray(order.items)
+    ? order.items.map((item: any) => ({
+        selectedSize: item.selectedSize || '50 ml',
+        quantity: Number(item.quantity) || 1,
+        unitPrice: Number(item.unitPrice) || Number(item.product?.price50ml) || 0,
+        product: {
+          id: item.product?.id || '',
+          name: item.product?.name || 'AMRR Perfume',
+          subtitle: item.product?.subtitle || '',
+          category: item.product?.category || 'Extrait de Parfum',
+          family: item.product?.family || '',
+          price50ml: Number(item.product?.price50ml) || Number(item.unitPrice) || 0,
+          image: typeof item.product?.image === 'string' && item.product.image.length < 200000
+            ? item.product.image
+            : ''
+        }
+      }))
+    : [];
+
+  const sanitizedOrder = cleanForFirestore({
+    ...order,
+    createdAtIso: order.createdAtIso || nowIso,
+    shippingDetails: normalizedShipping,
+    items: sanitizedItems,
+    couponCode: order.couponCode ? String(order.couponCode).trim().toUpperCase() : '',
+    delhiveryError: order.delhiveryError ? String(order.delhiveryError) : '',
+    updatedAt: nowIso
+  });
+
+  // Always save to local fallback cache first so freshly placed orders are never lost on transient UI updates
+  try {
+    const raw = localStorage.getItem('amrr_orders_cache');
+    const cached: any[] = raw ? JSON.parse(raw) : [];
+    const nextCache = [sanitizedOrder, ...cached.filter((o) => o.id !== order.id)].slice(0, 50);
+    localStorage.setItem('amrr_orders_cache', JSON.stringify(nextCache));
+  } catch {}
+
   try {
     const orderRef = doc(db, 'orders', order.id);
-    await setDoc(orderRef, {
-      ...order,
-      updatedAt: new Date().toISOString()
-    }, { merge: true });
+    await setDoc(orderRef, sanitizedOrder, { merge: true });
     console.log('Order successfully stored in Firestore:', order.id);
 
     // Automatically store and preserve customer contact & order history in CRM
-    if (order.shippingDetails?.email || order.shippingDetails?.phone) {
+    if (normalizedShipping.email || normalizedShipping.phone) {
       await saveCustomerLead({
-        name: order.shippingDetails.fullName || 'Valued Patron',
-        email: order.shippingDetails.email || '',
-        phone: order.shippingDetails.phone || '',
-        city: order.shippingDetails.city || '',
-        state: order.shippingDetails.state || '',
-        pincode: order.shippingDetails.pincode || '',
+        name: normalizedShipping.fullName || 'Valued Patron',
+        email: normalizedShipping.email || '',
+        phone: normalizedShipping.phone || '',
+        city: normalizedShipping.city || '',
+        state: normalizedShipping.state || '',
+        pincode: normalizedShipping.pincode || '',
         source: 'order_checkout',
         totalOrders: 1,
         totalSpent: order.totalAmount || 0,
         optedInOffers: true,
-        notes: `Order #${order.id} - ${(order.items || []).map((i: any) => i.product?.name).filter(Boolean).join(', ')}`
+        notes: `Order #${order.id} - ${sanitizedItems.map((i: any) => i.product?.name).filter(Boolean).join(', ')}`
       });
     }
   } catch (err) {
     console.error('Error saving order to Firestore:', err);
+    throw err;
   }
 }
 
@@ -114,6 +157,15 @@ export function subscribeToOrders(
   userEmail?: string | null,
   isAdmin?: boolean
 ) {
+  const sortOrdersNewestFirst = (ordersList: any[]) => {
+    ordersList.sort((a, b) => {
+      const timeA = new Date(a.createdAtIso || a.updatedAt || a.createdAt || 0).getTime();
+      const timeB = new Date(b.createdAtIso || b.updatedAt || b.createdAt || 0).getTime();
+      return timeB - timeA;
+    });
+    return ordersList;
+  };
+
   try {
     const ordersCol = collection(db, 'orders');
 
@@ -123,15 +175,13 @@ export function subscribeToOrders(
         snapshot.forEach((docSnap) => {
           ordersList.push({ id: docSnap.id, ...docSnap.data() });
         });
-        // Sort newest first
-        ordersList.sort((a, b) => {
-          const timeA = new Date(a.createdAt || a.updatedAt || 0).getTime();
-          const timeB = new Date(b.createdAt || b.updatedAt || 0).getTime();
-          return timeB - timeA;
-        });
-        callback(ordersList);
+        callback(sortOrdersNewestFirst(ordersList));
       }, (error) => {
         console.warn('Firestore orders subscription warning:', error);
+        try {
+          const raw = localStorage.getItem('amrr_orders_cache');
+          if (raw) callback(sortOrdersNewestFirst(JSON.parse(raw)));
+        } catch {}
       });
     }
 
@@ -143,12 +193,7 @@ export function subscribeToOrders(
         snapshot.forEach((docSnap) => {
           ordersList.push({ id: docSnap.id, ...docSnap.data() });
         });
-        ordersList.sort((a, b) => {
-          const timeA = new Date(a.createdAt || a.updatedAt || 0).getTime();
-          const timeB = new Date(b.createdAt || b.updatedAt || 0).getTime();
-          return timeB - timeA;
-        });
-        callback(ordersList);
+        callback(sortOrdersNewestFirst(ordersList));
       }, (error) => {
         console.warn('Firestore user orders subscription warning:', error);
       });
@@ -793,6 +838,20 @@ export async function syncExistingOrdersToCustomerLeads(orders: Order[]): Promis
 
 const PRODUCTS_COL_NAME = 'products';
 
+export function isProductSignatureScent(product: {
+  id?: string;
+  name?: string;
+  isSignatureScent?: boolean;
+  isBestSeller?: boolean;
+}): boolean {
+  if (typeof product.isSignatureScent === 'boolean') {
+    return product.isSignatureScent;
+  }
+  const idLower = (product.id || '').toLowerCase();
+  const nameLower = (product.name || '').toLowerCase();
+  return Boolean(product.isBestSeller || idLower === 'akoya' || nameLower === 'akoya');
+}
+
 // Normalizes document data from Firestore into full Product entity
 export function normalizeFirestoreProduct(id: string, data: any): Product {
   const effectiveCategory = data.category || 'Extrait de Parfum';
@@ -813,7 +872,7 @@ export function normalizeFirestoreProduct(id: string, data: any): Product {
     shortDescription: data.shortDescription || 'Artisanal high-concentration fragrance formulated by AMRR Perfumes.',
     story: data.story || 'Formulated with high-concentration French botanicals and rare aged agarwood.',
     price50ml: typeof data.price50ml === 'number' ? data.price50ml : Number(data.price50ml) || 999,
-    originalPrice50ml: data.originalPrice50ml ? Number(data.originalPrice50ml) : undefined,
+    originalPrice50ml: data.originalPrice50ml && Number(data.originalPrice50ml) > 0 ? Number(data.originalPrice50ml) : undefined,
     costPrice: data.costPrice !== undefined ? Number(data.costPrice) : undefined,
     cogs: data.cogs !== undefined ? Number(data.cogs) : undefined,
     sku: data.sku || undefined,
@@ -824,6 +883,12 @@ export function normalizeFirestoreProduct(id: string, data: any): Product {
     stockQuantity: typeof data.stockQuantity === 'number' ? data.stockQuantity : 15,
     isPublished: data.isPublished !== false, // default true unless explicitly unpublished
     isBestSeller: Boolean(data.isBestSeller),
+    isSignatureScent: isProductSignatureScent({
+      id,
+      name: data.name,
+      isSignatureScent: data.isSignatureScent,
+      isBestSeller: data.isBestSeller
+    }),
     isNewArrival: Boolean(data.isNewArrival),
     isLimitedEdition: Boolean(data.isLimitedEdition),
     image: resolvedImg,
@@ -931,18 +996,28 @@ export function sortProductsByDisplayOrder(items: Product[]): Product[] {
 // -------------------------------------------------------------
 // Firestore Payload Sanitizer (Prevents "Unsupported field value: undefined" errors)
 // -------------------------------------------------------------
-export function cleanForFirestore<T extends Record<string, any>>(obj: T): Partial<T> {
-  const cleaned: Record<string, any> = {};
-  for (const [key, value] of Object.entries(obj)) {
-    if (value !== undefined) {
-      if (value && typeof value === 'object' && !Array.isArray(value) && !(value instanceof Date)) {
-        cleaned[key] = cleanForFirestore(value);
-      } else {
-        cleaned[key] = value;
-      }
+function cleanValueForFirestore(value: any): any {
+  if (value === undefined || typeof value === 'function') return undefined;
+  if (typeof value === 'number' && Number.isNaN(value)) return undefined;
+  if (value === null || typeof value !== 'object') return value;
+  if (value instanceof Date) return value.toISOString();
+  if (Array.isArray(value)) {
+    return value
+      .map((item) => cleanValueForFirestore(item))
+      .filter((item) => item !== undefined);
+  }
+  const cleanedObj: Record<string, any> = {};
+  for (const [key, val] of Object.entries(value)) {
+    const cleanedVal = cleanValueForFirestore(val);
+    if (cleanedVal !== undefined) {
+      cleanedObj[key] = cleanedVal;
     }
   }
-  return cleaned as Partial<T>;
+  return cleanedObj;
+}
+
+export function cleanForFirestore<T extends Record<string, any>>(obj: T): Partial<T> {
+  return cleanValueForFirestore(obj) as Partial<T>;
 }
 
 // -------------------------------------------------------------
@@ -950,6 +1025,7 @@ export function cleanForFirestore<T extends Record<string, any>>(obj: T): Partia
 // -------------------------------------------------------------
 const DELETED_PRODUCTS_KEY = 'amrr_deleted_product_ids';
 const DELETED_REGISTRY_DOC_ID = '_deleted_registry';
+const ORIGINAL_PRICE_RESET_DOC_ID = '_original_price_reset_v1';
 
 // Memory cache of cloud-synced deleted IDs
 let cloudDeletedIdsCache: string[] = [];
@@ -1063,7 +1139,8 @@ export async function getProductsFromFirestore(): Promise<Product[]> {
     const colRef = collection(db, PRODUCTS_COL_NAME);
     const snap = await getDocs(colRef);
 
-    // Scan for cloud-synced deleted registry document
+    // Scan for cloud-synced deleted registry & one-time original price reset sentinel
+    let hasOriginalPriceReset = false;
     snap.forEach((docSnap) => {
       if (docSnap.id === DELETED_REGISTRY_DOC_ID) {
         const regData = docSnap.data();
@@ -1074,6 +1151,9 @@ export async function getProductsFromFirestore(): Promise<Product[]> {
             }
           });
         }
+      }
+      if (docSnap.id === ORIGINAL_PRICE_RESET_DOC_ID && docSnap.data()?.completed === true) {
+        hasOriginalPriceReset = true;
       }
     });
 
@@ -1086,13 +1166,45 @@ export async function getProductsFromFirestore(): Promise<Product[]> {
         try {
           const cleaned = cleanForFirestore({
             ...p,
+            originalPrice50ml: 0,
             isDeleted: false,
             updatedAt: new Date().toISOString()
           });
           await setDoc(doc(db, PRODUCTS_COL_NAME, p.id), cleaned, { merge: true });
         } catch {}
       }
+      try {
+        await setDoc(doc(db, PRODUCTS_COL_NAME, ORIGINAL_PRICE_RESET_DOC_ID), {
+          completed: true,
+          updatedAt: new Date().toISOString()
+        });
+      } catch {}
       return toSeed;
+    }
+
+    // One-time guarded migration: clear legacy seeded originalPrice50ml across existing perfumes
+    if (!hasOriginalPriceReset) {
+      try {
+        const nowIso = new Date().toISOString();
+        const resetBatch = writeBatch(db);
+        snap.forEach((docSnap) => {
+          if (docSnap.id.startsWith('_')) return;
+          const data = docSnap.data();
+          if (data?.isDeleted === true) return;
+          resetBatch.set(
+            doc(db, PRODUCTS_COL_NAME, docSnap.id),
+            { originalPrice50ml: 0, discount: 0, updatedAt: nowIso },
+            { merge: true }
+          );
+        });
+        resetBatch.set(doc(db, PRODUCTS_COL_NAME, ORIGINAL_PRICE_RESET_DOC_ID), {
+          completed: true,
+          updatedAt: nowIso
+        });
+        await resetBatch.commit();
+      } catch (resetErr) {
+        console.warn('One-time original price reset note:', resetErr);
+      }
     }
 
     const items: Product[] = [];
@@ -1104,7 +1216,12 @@ export async function getProductsFromFirestore(): Promise<Product[]> {
         return;
       }
       if (!deletedIds.includes(docSnap.id)) {
-        items.push(normalizeFirestoreProduct(docSnap.id, data));
+        const normalized = normalizeFirestoreProduct(docSnap.id, data);
+        if (!hasOriginalPriceReset) {
+          normalized.originalPrice50ml = undefined;
+          normalized.discount = undefined;
+        }
+        items.push(normalized);
       }
     });
     const sortedItems = sortProductsByDisplayOrder(items);
@@ -1462,7 +1579,7 @@ export async function saveCouponToFirestore(couponInput: {
 }): Promise<CouponCode> {
   const cleanCode = normalizeCouponId(couponInput.code);
   if (cleanCode.length < 2 || cleanCode.length > 32) {
-    throw new Error('Coupon code must be 2–32 letters, numbers, dashes, or underscores (e.g. SAFWAN10).');
+    throw new Error('Coupon code must be 2–32 letters, numbers, dashes, or underscores.');
   }
 
   const rawValue = Number(couponInput.discountValue);

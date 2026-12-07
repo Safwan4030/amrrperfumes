@@ -401,16 +401,20 @@ export const RazorpayModal: React.FC<RazorpayModalProps> = ({
             const newOrder: Order = {
               id: orderNumber,
               createdAt: new Date().toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' }),
+              createdAtIso: new Date().toISOString(),
               items: cartItems,
               subtotal,
               discount: effectiveDiscountAmount,
-              couponCode: effectiveCouponCode || undefined,
+              ...(effectiveCouponCode ? { couponCode: effectiveCouponCode } : {}),
               shippingFee,
               totalAmount,
               currency,
               paymentMethod: 'Razorpay Checkout',
               paymentId: response.razorpay_payment_id || `pay_${Math.random().toString(36).substring(2, 10)}`,
-              shippingDetails: shipping,
+              shippingDetails: {
+                ...shipping,
+                email: shipping.email.trim().toLowerCase()
+              },
               status: 'Processing',
               estimatedDelivery: estimateDeliveryDate()
             };
@@ -854,7 +858,7 @@ export const RazorpayModal: React.FC<RazorpayModalProps> = ({
                           handleApplyCheckoutCoupon();
                         }
                       }}
-                      placeholder="Enter code (e.g. SAFWAN10)"
+                      placeholder="Enter promo code"
                       className="flex-1 px-3 py-2 text-xs bg-white border border-gray-300 rounded-lg text-black font-mono font-bold uppercase focus:outline-none focus:border-black"
                     />
                     <button

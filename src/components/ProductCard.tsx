@@ -22,8 +22,8 @@ export const ProductCard: React.FC<ProductCardProps> = ({
   onQuickView,
 }) => {
   const currentPrice = product.price50ml;
-  const originalPrice = product.originalPrice50ml || Math.round(product.price50ml * 1.25);
-  const hasDiscount = originalPrice && originalPrice > currentPrice;
+  const originalPrice = product.originalPrice50ml && product.originalPrice50ml > 0 ? product.originalPrice50ml : 0;
+  const hasDiscount = originalPrice > currentPrice;
 
   return (
     <motion.div 

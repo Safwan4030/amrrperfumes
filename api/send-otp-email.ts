@@ -25,7 +25,7 @@ function generateOtpEmailHtml(otp: string, name?: string): string {
               <tr>
                 <td style="background-color: #000000; padding: 32px 25px; text-align: center;">
                   <h1 style="color: #ffffff; font-size: 24px; font-weight: 900; letter-spacing: 4px; margin: 0; text-transform: uppercase;">AMRR PERFUMES</h1>
-                  <p style="color: #cccccc; font-size: 11px; letter-spacing: 2px; margin: 6px 0 0 0; text-transform: uppercase;">Haute Parfumerie & Extraits de Parfum</p>
+                  <p style="color: #cccccc; font-size: 11px; letter-spacing: 2px; margin: 6px 0 0 0; text-transform: uppercase;">EXTRAIT DE PERFUME</p>
                 </td>
               </tr>
 

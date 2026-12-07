@@ -36,7 +36,8 @@ import {
   getDeletedProductIds,
   recordProductDeleted,
   subscribeToCoupons,
-  incrementCouponUsageInFirestore
+  incrementCouponUsageInFirestore,
+  isProductSignatureScent
 } from './lib/firebase';
 import { calculateCouponDiscount, findCouponInList, normalizeCouponCode } from './utils/coupons';
 
@@ -422,11 +423,13 @@ export default function App() {
 
   // Payment Success Handler
   const handlePaymentSuccess = (newOrder: Order, shippingDetails: ShippingDetails) => {
-    setOrders((prev) => [newOrder, ...prev]);
+    setOrders((prev) => [newOrder, ...prev.filter(o => o.id !== newOrder.id)]);
     if (shippingDetails.saveInformation) {
       setSavedShipping(shippingDetails);
     }
-    saveOrderToFirestore(newOrder);
+    saveOrderToFirestore(newOrder).catch((err) => {
+      console.error('Failed to persist order to Firestore:', err);
+    });
     if (newOrder.couponCode) {
       incrementCouponUsageInFirestore(newOrder.couponCode).catch(() => {});
     }
@@ -475,7 +478,7 @@ export default function App() {
   const filteredProducts = activeCategory === 'all'
     ? storefrontProducts
     : (activeCategory === 'signature' || activeCategory === 'bestseller')
-      ? storefrontProducts.filter(p => p.id.toLowerCase() === 'akoya' || p.name.toLowerCase() === 'akoya' || p.isBestSeller)
+      ? storefrontProducts.filter(p => isProductSignatureScent(p))
       : storefrontProducts.filter(p => p.category.toLowerCase() === activeCategory.toLowerCase());
 
   // Keep cart items in sync with latest database prices and details

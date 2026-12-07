@@ -3,10 +3,7 @@ import {
   ShoppingBag, 
   Heart, 
   User, 
-  Search, 
-  Menu, 
-  X, 
-  Compass
+  Search
 } from 'lucide-react';
 import { Currency } from '../utils/helpers';
 import { AmrrLogo } from './AmrrLogo';
@@ -34,12 +31,10 @@ export const Navbar: React.FC<NavbarProps> = ({
   onOpenCart,
   onOpenWishlist,
   onOpenAccount,
-  onOpenQuiz,
   onOpenSearch,
   onNavigate
 }) => {
   const [isScrolled, setIsScrolled] = useState(false);
-  const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
 
   useEffect(() => {
     const handleScroll = () => {
@@ -48,11 +43,6 @@ export const Navbar: React.FC<NavbarProps> = ({
     window.addEventListener('scroll', handleScroll);
     return () => window.removeEventListener('scroll', handleScroll);
   }, []);
-
-  const navLinks = [
-    { label: 'Home', id: 'hero' },
-    { label: 'The AMRR Collection', id: 'collections' },
-  ];
 
   return (
     <header className="fixed top-0 left-0 right-0 z-40 transition-all duration-300">
@@ -65,43 +55,12 @@ export const Navbar: React.FC<NavbarProps> = ({
         }`}
       >
         <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 flex items-center justify-between">
-          
-          {/* Mobile Menu Toggle */}
-          <button 
-            onClick={() => setMobileMenuOpen(!mobileMenuOpen)}
-            className="lg:hidden p-2 text-black hover:text-gray-600 focus:outline-none cursor-pointer"
-            aria-label="Toggle Navigation"
-          >
-            {mobileMenuOpen ? <X className="w-6 h-6" /> : <Menu className="w-6 h-6" />}
-          </button>
-
           {/* Brand Logo - AMRR */}
           <div 
             onClick={() => onNavigate('hero')}
             className="cursor-pointer group flex items-center transition-transform hover:opacity-85"
           >
             <AmrrLogo size="md" variant="dark" />
-          </div>
-
-          {/* Desktop Navigation Links */}
-          <div className="hidden lg:flex items-center space-x-8 text-xs font-bold tracking-widest uppercase">
-            {navLinks.map((link) => (
-              <button
-                key={link.id}
-                onClick={() => onNavigate(link.id)}
-                className="text-gray-800 hover:text-black transition-colors relative py-1 font-bold cursor-pointer"
-              >
-                {link.label}
-              </button>
-            ))}
-            
-            <button
-              onClick={onOpenQuiz}
-              className="flex items-center gap-1.5 px-3.5 py-1.5 rounded-full border border-black text-black hover:bg-black hover:text-white transition-all font-semibold text-[11px] tracking-wider cursor-pointer"
-            >
-              <Compass className="w-3.5 h-3.5" />
-              Scent Finder
-            </button>
           </div>
 
           {/* Right Header Icons */}
@@ -162,36 +121,6 @@ export const Navbar: React.FC<NavbarProps> = ({
             </button>
           </div>
         </div>
-
-        {/* Mobile Dropdown Navigation */}
-        {mobileMenuOpen && (
-          <div className="lg:hidden bg-white text-black border-t border-gray-200 px-6 py-6 space-y-4 shadow-lg">
-            <div className="flex flex-col space-y-3 font-sans text-sm tracking-widest uppercase">
-              {navLinks.map((link) => (
-                <button
-                  key={link.id}
-                  onClick={() => {
-                    onNavigate(link.id);
-                    setMobileMenuOpen(false);
-                  }}
-                  className="text-left py-2 border-b border-gray-100 font-semibold hover:text-black cursor-pointer"
-                >
-                  {link.label}
-                </button>
-              ))}
-              <button
-                onClick={() => {
-                  onOpenQuiz();
-                  setMobileMenuOpen(false);
-                }}
-                className="flex items-center justify-center gap-2 w-full py-3 bg-black text-white rounded-xl font-bold mt-2 cursor-pointer"
-              >
-                <Compass className="w-4 h-4" />
-                Scent Finder
-              </button>
-            </div>
-          </div>
-        )}
       </nav>
     </header>
   );

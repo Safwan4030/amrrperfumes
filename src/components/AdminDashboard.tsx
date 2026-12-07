@@ -51,7 +51,8 @@ import {
   subscribeToCoupons,
   saveCouponToFirestore,
   toggleCouponStatusInFirestore,
-  deleteCouponFromFirestore
+  deleteCouponFromFirestore,
+  isProductSignatureScent
 } from '../lib/firebase';
 import { AdminCustomersTab } from './AdminCustomersTab';
 import { AdminTrafficTab } from './AdminTrafficTab';
@@ -174,7 +175,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
     family: 'Woody Oud',
     customFamily: '',
     price50ml: 999,
-    originalPrice50ml: 1299,
+    originalPrice50ml: 0,
     costPrice: 400,
     sku: '',
     tags: '',
@@ -193,6 +194,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
     projection: 4,
     sillage: 'Enveloping' as 'Intense' | 'Enveloping' | 'Subtle' | 'Moderate',
     gender: 'Unisex' as 'Unisex' | 'Masculine' | 'Feminine',
+    isSignatureScent: false,
     isBestSeller: false,
     isNewArrival: false,
     isLimitedEdition: false,
@@ -296,7 +298,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
       family: 'Woody Oud',
       customFamily: '',
       price50ml: 999,
-      originalPrice50ml: 1299,
+      originalPrice50ml: 0,
       costPrice: 400,
       sku: `AMRR-${Date.now().toString().slice(-4)}`,
       tags: 'Luxury, Extrait',
@@ -315,6 +317,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
       projection: 4,
       sillage: 'Enveloping',
       gender: 'Unisex',
+      isSignatureScent: false,
       isBestSeller: false,
       isNewArrival: true,
       isLimitedEdition: false,
@@ -360,7 +363,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
       family: isStandardFamily ? currentFamily : 'Custom',
       customFamily: isStandardFamily ? '' : currentFamily,
       price50ml: p.price50ml,
-      originalPrice50ml: p.originalPrice50ml || Math.round(p.price50ml * 1.25),
+      originalPrice50ml: p.originalPrice50ml && p.originalPrice50ml > 0 ? p.originalPrice50ml : 0,
       costPrice: p.costPrice || p.cogs || 400,
       sku: p.sku || `AMRR-${p.id.toUpperCase()}`,
       tags: Array.isArray(p.tags) ? p.tags.join(', ') : '',
@@ -379,6 +382,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
       projection: p.projection || 4,
       sillage: p.sillage || 'Enveloping',
       gender: p.gender || 'Unisex',
+      isSignatureScent: isProductSignatureScent(p),
       isBestSeller: !!p.isBestSeller,
       isNewArrival: !!p.isNewArrival,
       isLimitedEdition: !!p.isLimitedEdition,
@@ -507,9 +511,12 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
         ? formState.availableSizesText.split(/[\n,]+/).map(s => s.trim()).filter(Boolean)
         : (existing?.availableSizes && existing.availableSizes.length > 0 ? existing.availableSizes : ['50 ml']);
 
-      const calcDiscount = formState.originalPrice50ml && Number(formState.originalPrice50ml) > Number(formState.price50ml)
-        ? Math.round(((Number(formState.originalPrice50ml) - Number(formState.price50ml)) / Number(formState.originalPrice50ml)) * 100)
-        : undefined;
+      const parsedOriginalPrice = Number(formState.originalPrice50ml);
+      const effectiveOriginalPrice = Number.isFinite(parsedOriginalPrice) && parsedOriginalPrice > 0 ? parsedOriginalPrice : 0;
+
+      const calcDiscount = effectiveOriginalPrice > Number(formState.price50ml)
+        ? Math.round(((effectiveOriginalPrice - Number(formState.price50ml)) / effectiveOriginalPrice) * 100)
+        : 0;
 
       const productPayload: Product = {
         ...existing,
@@ -519,7 +526,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
         category: effectiveCategory,
         family: effectiveFamily,
         price50ml: Number(formState.price50ml),
-        originalPrice50ml: Number(formState.originalPrice50ml) || undefined,
+        originalPrice50ml: effectiveOriginalPrice,
         costPrice: Number(formState.costPrice) || undefined,
         cogs: Number(formState.costPrice) || undefined,
         discount: calcDiscount,
@@ -549,6 +556,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
         rating: existing?.rating || 5.0,
         reviewCount: existing?.reviewCount || 14,
         reviews: existing?.reviews || [],
+        isSignatureScent: Boolean(formState.isSignatureScent),
         isBestSeller: formState.isBestSeller,
         isNewArrival: formState.isNewArrival,
         isLimitedEdition: formState.isLimitedEdition,
@@ -626,11 +634,33 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
     };
 
     onUpdateProduct(updated);
-    try {
-      await saveProductToFirestore(updated);
-    } catch (err) {
-      console.error('Error toggling publish status in Firestore:', err);
-    }
+    setOrderedProducts(prev => prev.map(item => item.id === p.id ? updated : item));
+    orderedProductsRef.current = orderedProductsRef.current.map(item => item.id === p.id ? updated : item);
+  };
+
+  // Quick On/Off toggle for Signature Scents directly from Admin inventory table
+  const handleToggleSignatureScent = async (p: Product) => {
+    const currentlySignature = isProductSignatureScent(p);
+    const nextSignature = !currentlySignature;
+    const updated: Product = {
+      ...p,
+      isSignatureScent: nextSignature,
+      updatedAt: new Date().toISOString()
+    };
+
+    onUpdateProduct(updated);
+    setOrderedProducts(prev => prev.map(item => item.id === p.id ? updated : item));
+    orderedProductsRef.current = orderedProductsRef.current.map(item => item.id === p.id ? updated : item);
+
+    setInventoryActionNotice({
+      text: nextSignature
+        ? `"${p.name}" added to Signature Scents.`
+        : `"${p.name}" removed from Signature Scents.`,
+      type: 'success'
+    });
+    setTimeout(() => {
+      setInventoryActionNotice(prev => (prev?.text.includes(`"${p.name}"`) ? null : prev));
+    }, 3000);
   };
 
   const handlePrepareDrag = () => {
@@ -740,7 +770,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
     e.preventDefault();
     const cleanedCode = couponCodeInput.trim().toUpperCase().replace(/[^A-Z0-9_-]/g, '');
     if (cleanedCode.length < 2) {
-      setCouponNotice({ text: 'Please enter a valid coupon code (e.g. SAFWAN10).', type: 'error' });
+      setCouponNotice({ text: 'Please enter a valid coupon code.', type: 'error' });
       return;
     }
 
@@ -897,7 +927,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
           delhiveryShipmentCreatedAt: new Date().toISOString(),
           delhiveryTrackingUrl: `https://www.delhivery.com/track/package/${res.awbNumber}`,
           status: 'Shipped',
-          delhiveryError: undefined
+          delhiveryError: ''
         };
 
         if (onUpdateOrder) {
@@ -1000,8 +1030,8 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
   const exportSalesCSV = () => {
     let csv = "Order ID,Date,Customer,Phone,Pincode,City,Items,Total,Payment ID,Delhivery AWB,Status\n";
     orders.forEach(o => {
-      const itemsList = o.items.map(i => `${i.product.name} x${i.quantity}`).join('; ');
-      csv += `"${o.id}","${o.createdAt}","${o.shippingDetails.fullName}","${o.shippingDetails.phone}","${o.shippingDetails.pincode}","${o.shippingDetails.city}","${itemsList}",${o.totalAmount},"${o.paymentId}","${o.awbNumber || 'None'}","${o.status}"\n`;
+      const itemsList = (o.items || []).map(i => `${i.product?.name || 'Perfume'} x${i.quantity || 1}`).join('; ');
+      csv += `"${o.id}","${o.createdAt}","${o.shippingDetails?.fullName || ''}","${o.shippingDetails?.phone || ''}","${o.shippingDetails?.pincode || ''}","${o.shippingDetails?.city || ''}","${itemsList}",${o.totalAmount || 0},"${o.paymentId || ''}","${o.awbNumber || 'None'}","${o.status || 'Confirmed'}"\n`;
     });
     const blob = new Blob([csv], { type: 'text/csv' });
     const url = URL.createObjectURL(blob);
@@ -1318,25 +1348,29 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                               </td>
 
                               <td className="p-3 align-top">
-                                <span className="font-semibold text-black block">{ord.shippingDetails.fullName}</span>
+                                <span className="font-semibold text-black block">{ord.shippingDetails?.fullName || 'Customer'}</span>
                                 <span className="text-[11px] text-gray-600 block">
-                                  {ord.shippingDetails.city}, {ord.shippingDetails.state}
+                                  {ord.shippingDetails?.city || '—'}{ord.shippingDetails?.state ? `, ${ord.shippingDetails.state}` : ''}
                                 </span>
-                                <span className="text-[10px] font-mono bg-gray-200 px-1.5 py-0.5 rounded text-gray-800 inline-block mt-0.5 font-bold">
-                                  PIN: {ord.shippingDetails.pincode}
-                                </span>
-                                <span className="text-[10px] text-gray-500 block mt-0.5">{ord.shippingDetails.phone}</span>
+                                {ord.shippingDetails?.pincode && (
+                                  <span className="text-[10px] font-mono bg-gray-200 px-1.5 py-0.5 rounded text-gray-800 inline-block mt-0.5 font-bold">
+                                    PIN: {ord.shippingDetails.pincode}
+                                  </span>
+                                )}
+                                {ord.shippingDetails?.phone && (
+                                  <span className="text-[10px] text-gray-500 block mt-0.5">{ord.shippingDetails.phone}</span>
+                                )}
                               </td>
 
                               <td className="p-3 align-top">
-                                <span className="font-bold text-black block">{formatPrice(ord.totalAmount, currency)}</span>
+                                <span className="font-bold text-black block">{formatPrice(ord.totalAmount || 0, currency)}</span>
                                 {ord.couponCode && (
                                   <span className="inline-block mt-0.5 text-[10px] font-mono font-bold bg-emerald-50 text-emerald-800 border border-emerald-200 px-1.5 py-0.5 rounded">
                                     Code: {ord.couponCode}
                                   </span>
                                 )}
                                 <span className="text-[11px] text-gray-600 block">
-                                  {ord.items.map(i => `${i.product.name} (${i.selectedSize}) x${i.quantity}`).join(', ')}
+                                  {(ord.items || []).map(i => `${i.product?.name || 'Perfume'} (${i.selectedSize || '50 ml'}) x${i.quantity || 1}`).join(', ')}
                                 </span>
                               </td>
 
@@ -1356,7 +1390,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                                       </button>
                                     </div>
                                     <span className="text-[10px] text-gray-500 block">
-                                      Pickup: <strong>{ord.delhiveryPickupLocation || 'amrparfumes'}</strong>
+                                      Pickup: <strong>{ord.delhiveryPickupLocation || 'amrrparfumes'}</strong>
                                     </span>
                                   </div>
                                 ) : (
@@ -1488,6 +1522,9 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                       <span className="px-2.5 py-1 rounded-md bg-amber-50 text-amber-800 font-semibold border border-amber-200">
                         Low Stock (&lt;10): <strong className="text-amber-950">{orderedProducts.filter(p => p.stockQuantity > 0 && p.stockQuantity < 10).length}</strong>
                       </span>
+                      <span className="px-2.5 py-1 rounded-md bg-black text-white font-semibold border border-black">
+                        Signature Scents: <strong>{orderedProducts.filter(p => isProductSignatureScent(p)).length}</strong>
+                      </span>
                     </div>
                     <div className="flex items-center gap-2 text-[11px] text-gray-500 font-medium">
                       {isSavingOrder ? (
@@ -1527,12 +1564,13 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
 
                   {/* Reorderable Products List */}
                   <div className="border border-gray-200 rounded-xl bg-white overflow-hidden">
-                    <div className="hidden lg:grid lg:grid-cols-[92px_minmax(220px,2fr)_minmax(140px,1.2fr)_110px_135px_95px_125px] items-center gap-3 p-3 bg-gray-100 text-black font-bold text-xs border-b border-gray-200">
+                    <div className="hidden lg:grid lg:grid-cols-[80px_minmax(175px,2fr)_minmax(115px,1fr)_85px_115px_112px_78px_112px] items-center gap-2.5 p-3 bg-gray-100 text-black font-bold text-xs border-b border-gray-200">
                       <span>Order</span>
                       <span>Perfume &amp; Photo</span>
                       <span>Category &amp; Accord</span>
                       <span>50ml Price</span>
                       <span>Inventory Stock</span>
+                      <span>Signature Scents</span>
                       <span>Visibility</span>
                       <span>Actions</span>
                     </div>
@@ -1580,6 +1618,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                                 onDragStart={handleProductDragStart}
                                 onDragEnd={handleProductDragEnd}
                                 onTogglePublish={handleTogglePublish}
+                                onToggleSignatureScent={handleToggleSignatureScent}
                                 onEdit={handleOpenEditProduct}
                                 onRequestDelete={setConfirmDeleteId}
                                 onConfirmDelete={handleDeleteProduct}
@@ -1922,7 +1961,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                           {editingCouponId ? `Edit Coupon Code: ${editingCouponId}` : 'Create Coupon Code for Ads & Checkout Offers'}
                         </h4>
                         <p className="text-[11px] text-gray-500 mt-0.5">
-                          Type a coupon code (for example <strong className="text-black font-mono">SAFWAN10</strong>) and save it. Customers who see your ad can enter this code in Shopping Bag or Checkout to claim the offer immediately.
+                          Type a coupon code and save it. Customers who see your ad can enter this code in Shopping Bag or Checkout to claim the offer immediately.
                         </p>
                       </div>
                       {editingCouponId && (
@@ -1969,7 +2008,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                           type="text"
                           value={couponCodeInput}
                           onChange={(e) => setCouponCodeInput(e.target.value.toUpperCase().replace(/[^A-Z0-9_-]/g, '').slice(0, 32))}
-                          placeholder="e.g. SAFWAN10"
+                          placeholder="Enter coupon code"
                           disabled={Boolean(editingCouponId)}
                           className="w-full p-2.5 bg-white border border-gray-300 rounded-lg font-mono font-bold text-black uppercase focus:outline-none focus:border-black disabled:bg-gray-100"
                           required
@@ -2079,7 +2118,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                         <Tag className="w-8 h-8 text-gray-300 mx-auto" />
                         <p className="font-bold text-gray-800">No custom coupon codes created yet</p>
                         <p className="text-gray-500 max-w-md mx-auto">
-                          Create your first ad campaign code above (e.g. <strong className="font-mono text-black">SAFWAN10</strong> for 10% off) and click Save Coupon Code.
+                          Create your first ad campaign code above and click Save Coupon Code.
                         </p>
                       </div>
                     ) : (
@@ -2603,14 +2642,20 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
 
                     <div>
                       <label className="block text-[11px] font-bold text-gray-700 mb-1">
-                        Original MRP Price (₹) <span className="text-gray-400 font-normal">(Optional)</span>
+                        Original MRP Price (₹) <span className="text-gray-400 font-normal">(0 = Hide)</span>
                       </label>
                       <input
                         type="number"
                         min="0"
                         value={formState.originalPrice50ml}
-                        onChange={(e) => setFormState(prev => ({ ...prev, originalPrice50ml: Number(e.target.value) }))}
-                        placeholder="e.g. 1499"
+                        onChange={(e) => {
+                          const val = e.target.value;
+                          setFormState(prev => ({
+                            ...prev,
+                            originalPrice50ml: val === '' ? 0 : Math.max(0, Number(val))
+                          }));
+                        }}
+                        placeholder="0 (none) or e.g. 1299"
                         className="w-full p-2 bg-white border border-gray-300 rounded-lg text-black outline-none"
                       />
                     </div>
@@ -2705,6 +2750,16 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                         className="w-4 h-4 text-black rounded border-gray-300 focus:ring-black cursor-pointer"
                       />
                       <span>In Stock (Available for Purchase)</span>
+                    </label>
+
+                    <label className="flex items-center gap-2 cursor-pointer font-bold text-black bg-gray-100 px-2.5 py-1 rounded-lg border border-gray-300">
+                      <input
+                        type="checkbox"
+                        checked={formState.isSignatureScent}
+                        onChange={(e) => setFormState(prev => ({ ...prev, isSignatureScent: e.target.checked }))}
+                        className="w-4 h-4 text-black rounded border-gray-300 focus:ring-black cursor-pointer"
+                      />
+                      <span>Include in Signature Scents</span>
                     </label>
 
                     <label className="flex items-center gap-1.5 cursor-pointer text-gray-800">

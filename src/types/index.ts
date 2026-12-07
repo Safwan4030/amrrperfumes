@@ -35,6 +35,7 @@ export interface Product {
   inStock: boolean;
   stockQuantity: number;
   isBestSeller?: boolean;
+  isSignatureScent?: boolean;
   isNewArrival?: boolean;
   isLimitedEdition?: boolean;
   isPublished?: boolean;
@@ -84,6 +85,7 @@ export interface ShippingDetails {
 export interface Order {
   id: string;
   createdAt: string;
+  createdAtIso?: string;
   items: CartItem[];
   subtotal: number;
   discount: number;

@@ -169,19 +169,11 @@ export const Footer: React.FC<FooterProps> = ({ onNavigate, onOpenQuiz }) => {
 
         </div>
 
-        {/* Bottom Trust & Copyright Bar */}
+        {/* Bottom Copyright Bar */}
         <div className="flex flex-col md:flex-row items-center justify-between text-xs text-gray-500 space-y-4 md:space-y-0">
           <p className="select-none text-gray-500">
             © 2026 AMRR Perfumes. All rights reserved.
           </p>
-
-          <div className="flex items-center space-x-3 text-[11px]">
-            <span>UPI & COD Available</span>
-            <span>·</span>
-            <span>256-bit Secure Checkout</span>
-            <span>·</span>
-            <span>Free Express India Delivery</span>
-          </div>
         </div>
 
       </div>

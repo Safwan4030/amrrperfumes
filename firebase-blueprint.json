@@ -96,6 +96,7 @@
         "rating": { "type": "number" },
         "reviewCount": { "type": "number" },
         "isBestSeller": { "type": "boolean" },
+        "isSignatureScent": { "type": "boolean", "description": "Whether the fragrance appears in the storefront Signature Scents tab" },
         "isNewArrival": { "type": "boolean" },
         "isLimitedEdition": { "type": "boolean" },
         "concentration": { "type": "string" },

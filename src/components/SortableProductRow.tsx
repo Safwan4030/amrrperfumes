@@ -3,6 +3,7 @@ import { Reorder, useDragControls } from 'framer-motion';
 import { Edit, Trash2 } from 'lucide-react';
 import { Product } from '../types';
 import { Currency, formatPrice } from '../utils/helpers';
+import { isProductSignatureScent } from '../lib/firebase';
 
 interface SortableProductRowProps {
   product: Product;
@@ -14,6 +15,7 @@ interface SortableProductRowProps {
   onDragStart: (productId: string) => void;
   onDragEnd: () => void;
   onTogglePublish: (product: Product) => void;
+  onToggleSignatureScent: (product: Product) => void;
   onEdit: (product: Product) => void;
   onRequestDelete: (productId: string) => void;
   onConfirmDelete: (productId: string) => void;
@@ -30,12 +32,14 @@ export const SortableProductRow: React.FC<SortableProductRowProps> = ({
   onDragStart,
   onDragEnd,
   onTogglePublish,
+  onToggleSignatureScent,
   onEdit,
   onRequestDelete,
   onConfirmDelete,
   onCancelDelete,
 }) => {
   const dragControls = useDragControls();
+  const isSignature = isProductSignatureScent(product);
 
   return (
     <Reorder.Item
@@ -58,7 +62,7 @@ export const SortableProductRow: React.FC<SortableProductRowProps> = ({
           : 'hover:bg-gray-50/80'
       }`}
     >
-      <div className="p-3 flex flex-col lg:grid lg:grid-cols-[92px_minmax(220px,2fr)_minmax(140px,1.2fr)_110px_135px_95px_125px] lg:items-center gap-3">
+      <div className="p-3 flex flex-col lg:grid lg:grid-cols-[80px_minmax(175px,2fr)_minmax(115px,1fr)_85px_115px_112px_78px_112px] lg:items-center gap-2.5">
         {/* Top / Left Group on Mobile: Drag Handle + Order # + Photo + Name */}
         <div className="flex items-center gap-2.5 lg:contents">
           {/* Drag Handle (☰) + Position Badge */}
@@ -95,6 +99,11 @@ export const SortableProductRow: React.FC<SortableProductRowProps> = ({
             <div className="space-y-0.5 min-w-0">
               <div className="flex items-center gap-1.5 flex-wrap">
                 <span className="font-bold text-black text-sm">{product.name}</span>
+                {isSignature && (
+                  <span className="px-1.5 py-0.2 text-[9px] bg-black text-white font-bold rounded">
+                    Signature
+                  </span>
+                )}
                 {product.isBestSeller && (
                   <span className="px-1.5 py-0.2 text-[9px] bg-amber-100 text-amber-900 font-bold rounded">
                     Bestseller
@@ -136,9 +145,9 @@ export const SortableProductRow: React.FC<SortableProductRowProps> = ({
             <div className="font-bold text-black text-sm">
               {formatPrice(product.price50ml, currency)}
             </div>
-            {product.originalPrice50ml && product.originalPrice50ml > product.price50ml && (
+            {Boolean(product.originalPrice50ml && product.originalPrice50ml > product.price50ml) && (
               <span className="text-[10px] text-gray-400 line-through block">
-                {formatPrice(product.originalPrice50ml, currency)}
+                {formatPrice(product.originalPrice50ml!, currency)}
               </span>
             )}
           </div>
@@ -149,9 +158,9 @@ export const SortableProductRow: React.FC<SortableProductRowProps> = ({
           <div className="font-bold text-black text-sm">
             {formatPrice(product.price50ml, currency)}
           </div>
-          {product.originalPrice50ml && product.originalPrice50ml > product.price50ml && (
+          {Boolean(product.originalPrice50ml && product.originalPrice50ml > product.price50ml) && (
             <span className="text-[10px] text-gray-400 line-through block">
-              {formatPrice(product.originalPrice50ml, currency)}
+              {formatPrice(product.originalPrice50ml!, currency)}
             </span>
           )}
         </div>
@@ -181,6 +190,43 @@ export const SortableProductRow: React.FC<SortableProductRowProps> = ({
                 />
                 {product.stockQuantity > 0 ? `${product.stockQuantity} in stock` : 'Out of Stock'}
               </span>
+            </div>
+
+            {/* Signature Scents On/Off Toggle */}
+            <div>
+              <button
+                type="button"
+                role="switch"
+                aria-checked={isSignature}
+                aria-label={`${isSignature ? 'Remove' : 'Add'} ${product.name} ${isSignature ? 'from' : 'to'} Signature Scents`}
+                onClick={() => onToggleSignatureScent(product)}
+                title={
+                  isSignature
+                    ? 'In Signature Scents — click to remove from Signature Scents'
+                    : 'Not in Signature Scents — click to add to Signature Scents'
+                }
+                className={`inline-flex items-center gap-2 px-2 py-1 rounded-full border text-[11px] font-bold transition-colors cursor-pointer ${
+                  isSignature
+                    ? 'bg-black/5 border-black/30 text-black hover:bg-black/10'
+                    : 'bg-gray-100 border-gray-300 text-gray-500 hover:bg-gray-200'
+                }`}
+              >
+                <span className="lg:hidden text-[10px] font-semibold">Signature</span>
+                <span
+                  className={`relative inline-flex h-4 w-7 flex-shrink-0 items-center rounded-full transition-colors ${
+                    isSignature ? 'bg-black' : 'bg-gray-300'
+                  }`}
+                >
+                  <span
+                    className={`inline-block h-3 w-3 transform rounded-full bg-white shadow transition-transform ${
+                      isSignature ? 'translate-x-3.5' : 'translate-x-0.5'
+                    }`}
+                  />
+                </span>
+                <span className={`text-[10px] font-bold uppercase tracking-wide ${isSignature ? 'text-black' : 'text-gray-500'}`}>
+                  {isSignature ? 'ON' : 'OFF'}
+                </span>
+              </button>
             </div>
 
             {/* Visibility */}

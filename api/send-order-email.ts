@@ -39,7 +39,7 @@ function generateOrderEmailHtml(order: any): string {
               <tr>
                 <td style="background-color: #000000; padding: 35px 30px; text-align: center;">
                   <h1 style="color: #ffffff; font-size: 26px; font-weight: 900; letter-spacing: 4px; margin: 0; text-transform: uppercase;">AMRR PERFUMES</h1>
-                  <p style="color: #cccccc; font-size: 11px; letter-spacing: 2px; margin: 8px 0 0 0; text-transform: uppercase;">Haute Parfumerie & Extraits de Parfum</p>
+                  <p style="color: #cccccc; font-size: 11px; letter-spacing: 2px; margin: 8px 0 0 0; text-transform: uppercase;">EXTRAIT DE PERFUME</p>
                 </td>
               </tr>
 
@@ -150,7 +150,7 @@ function generateOrderEmailHtml(order: any): string {
               <tr>
                 <td style="background-color: #111111; padding: 25px 30px; text-align: center; color: #999999; font-size: 11px; line-height: 1.6;">
                   <p style="margin: 0 0 6px 0; color: #ffffff; font-weight: 600;">AMRR PERFUMES • LUXURY EXTRAITS</p>
-                  <p style="margin: 0;">Have a question about your order? Reach our concierges at amrrparfumes@gmail.com or WhatsApp +91 94002 66085.</p>
+                  <p style="margin: 0;">Have a question about your order? Reach our concierges at amrrparfumes@gmail.com or WhatsApp +91 85901 10720.</p>
                   <p style="margin: 8px 0 0 0; font-size: 10px; color: #666666;">© ${new Date().getFullYear()} AMRR Perfumes. All rights reserved.</p>
                 </td>
               </tr>

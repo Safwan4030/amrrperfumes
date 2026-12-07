@@ -37,7 +37,7 @@ export const ProductDetailModal: React.FC<ProductDetailModalProps> = ({
 
   const selectedSize: BottleSize = '50 ml';
   const currentPrice = product.price50ml;
-  const originalPrice = product.originalPrice50ml;
+  const originalPrice = product.originalPrice50ml && product.originalPrice50ml > 0 ? product.originalPrice50ml : 0;
   const isAvailable = product.inStock && (product.stockQuantity === undefined || product.stockQuantity > 0);
 
   const resolvedMainImage = resolveProductImage(product.image, product.id);
@@ -147,7 +147,7 @@ export const ProductDetailModal: React.FC<ProductDetailModalProps> = ({
                   <span className="text-3xl font-extrabold text-black">
                     {formatPrice(currentPrice * quantity, currency)}
                   </span>
-                  {originalPrice && originalPrice > currentPrice && (
+                  {originalPrice > currentPrice && (
                     <span className="text-sm text-gray-400 line-through">
                       {formatPrice(originalPrice * quantity, currency)}
                     </span>

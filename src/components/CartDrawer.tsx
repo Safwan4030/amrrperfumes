@@ -226,7 +226,7 @@ export const CartDrawer: React.FC<CartDrawerProps> = ({
                     <Tag className="w-4 h-4 absolute left-3 top-2.5 text-gray-400" />
                     <input 
                       type="text"
-                      placeholder="Enter promo code (e.g. SAFWAN10)"
+                      placeholder="Enter promo code"
                       value={coupon}
                       onChange={(e) => {
                         setCoupon(e.target.value.toUpperCase());
