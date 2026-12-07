@@ -536,7 +536,7 @@ export const UserAccountModal: React.FC<UserAccountModalProps> = ({
                         type="tel"
                         value={loginPhone}
                         onChange={(e) => setLoginPhone(e.target.value)}
-                        placeholder="+91 94002 66085"
+                        placeholder="Phone number"
                         className="w-full pl-10 pr-4 py-2.5 bg-white border border-gray-300 rounded-xl text-xs sm:text-sm text-black focus:outline-none focus:border-black font-medium"
                       />
                     </div>

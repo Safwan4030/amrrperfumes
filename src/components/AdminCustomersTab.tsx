@@ -690,7 +690,7 @@ export const AdminCustomersTab: React.FC<AdminCustomersTabProps> = ({ customers 
                 <label className="block font-bold text-gray-700 mb-1">Mobile / WhatsApp Number</label>
                 <input
                   type="tel"
-                  placeholder="e.g. +91 94002 66085"
+                  placeholder="Enter phone number"
                   value={newCustomer.phone}
                   onChange={(e) => setNewCustomer({ ...newCustomer, phone: e.target.value })}
                   className="w-full p-2.5 bg-gray-50 border border-gray-300 rounded-xl focus:outline-none focus:border-black"

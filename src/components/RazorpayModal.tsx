@@ -675,7 +675,7 @@ export const RazorpayModal: React.FC<RazorpayModalProps> = ({
                         setShipping({ ...shipping, phone: e.target.value });
                         if (errorMessage) setErrorMessage(null);
                       }}
-                      placeholder="e.g. +91 98765 43210"
+                      placeholder="Enter phone number"
                       className="w-full p-2.5 rounded-lg bg-white border border-gray-300 focus:border-black focus:outline-none"
                       required
                     />
